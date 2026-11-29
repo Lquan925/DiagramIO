@@ -9,6 +9,7 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những 
 5. [Lưu phiên bản (snapshot)](#5-lưu-phiên-bản-snapshot)
 6. [Khôi phục phiên bản](#6-khôi-phục-phiên-bản)
 7. [Vòng đời link chia sẻ](#7-vòng-đời-link-chia-sẻ)
+8. [Cấu hình môi trường, bảo mật và CORS](#8-cấu-hình-môi-trường-bảo-mật-và-cors)
 
 Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc kết thúc thành công, hình chữ nhật màu xanh dương là bước xử lý, hình thoi màu vàng là điều kiện và ô bo tròn màu đỏ là kết thúc bằng lỗi. Các đường dẫn trong tài liệu viết gọn, bỏ tiền tố `/api/v1`. Khi có lỗi, API trả về JSON gồm `timestamp`, `status`, `error`, `message`, `path` và dữ liệu không bị thay đổi. Các sơ đồ là file `.drawio.svg` trong thư mục [diagrams](diagrams), mở bằng draw.io (bản web, desktop hoặc extension của VS Code) là sửa được.
 
@@ -19,6 +20,7 @@ Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc 
 | 403 | Đã biết người gọi là ai (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, hoặc token chia sẻ đã bị thu hồi |
 | 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại |
+| 429 | Quá số lượng yêu cầu cho phép (Rate limit) trên các endpoint xác thực |
 
 ---
 
@@ -57,10 +59,12 @@ Access token chỉ có hạn 15 phút. Refresh token có hạn 7 ngày nhưng ch
 
 ![Làm mới token](diagrams/3-lam-moi-token.drawio.svg)
 
-- Các bước từ tìm token tới cấp token mới chạy trong một transaction. Lỗi ở bước nào cũng rollback toàn bộ, nên không xảy ra trường hợp token cũ đã bị thu hồi mà token mới chưa được lưu.
+- Các bước từ tìm token tới cấp token mới chạy trong một transaction. Truy vấn tìm token dùng khóa dòng (`SELECT ... FOR UPDATE`) để xếp hàng các request đồng thời, đảm bảo cùng một token chỉ được đổi thành công một lần (các request sau sẽ thấy token đã bị thu hồi và nhận 401). Lỗi ở bước nào cũng rollback toàn bộ, nên không xảy ra trường hợp token cũ đã bị thu hồi mà token mới chưa được lưu.
 - "Token còn dùng được" nghĩa là SHA-256 của token có trong bảng `refresh_tokens`, chưa bị thu hồi và chưa hết hạn.
 - Refresh token mới là chuỗi ngẫu nhiên 32 byte, DB chỉ lưu bản băm cùng hạn 7 ngày.
-- Gửi lại một refresh token đã dùng sẽ nhận 401. Đăng xuất (`POST /auth/logout`) cũng chỉ là đặt `revoked = true` cho token được gửi lên.
+- Gửi lại một refresh token đã dùng sẽ nhận 401. Hệ thống áp dụng cơ chế **phát hiện tái sử dụng token (Token Reuse Detection)**: Mỗi phiên đăng nhập tạo một chuỗi token (`family_id`). Khi một refresh token đã bị thu hồi bị gửi lại và vượt quá thời gian ân hạn (leeway 5 giây cho các request đồng thời/in-flight), hệ thống xác định đây là hành vi tái sử dụng trái phép và lập tức thu hồi toàn bộ chuỗi token (`family_id`), buộc kẻ gian và người dùng phải đăng nhập lại.
+- Đăng xuất (`POST /auth/logout`) cũng là đặt `revoked = true` cho token được gửi lên.
+- Tác vụ định kỳ (`RefreshTokenCleanupTask`) tự động dọn dẹp các token đã hết hạn theo từng lô nhỏ (mặc định 1.000 bản ghi/lô). Để phục vụ việc phát hiện tái sử dụng token, các token đã bị thu hồi (`revoked = true`) được áp dụng chính sách lưu giữ (retention policy, giữ lại tối thiểu 7 ngày sau khi thu hồi) trước khi xóa vĩnh viễn khỏi CSDL.
 
 ## 4. Cập nhật sơ đồ (optimistic locking)
 
@@ -118,3 +122,21 @@ Chia sẻ hoạt động giống Google Docs: chủ sơ đồ tạo link với q
 - Thu hồi xóa hẳn link, nên từ request sau mở link sẽ nhận 404 và header `X-Share-Token` bị bỏ qua.
 - Người dùng link mà không đăng nhập thì `updated_by` và `created_by` để NULL. Nhiều người dùng chung một link thì không phân biệt được ai với ai; việc này để sang pha 2, khi làm cộng tác thời gian thực.
 - Chỉ chủ sơ đồ quản lý được link. Các endpoint `/shares` cần tài khoản, nên người chỉ cầm link (kể cả link edit) nhận 401; người đăng nhập nhưng không phải chủ nhận 403.
+
+## 8. Cấu hình môi trường, bảo mật và CORS
+
+Hệ thống tách biệt cấu hình giữa môi trường phát triển/demo (`dev`) và môi trường triển khai thực tế (`prod`) thông qua Spring Profiles.
+
+### 8.1. Cấu hình CORS (Cross-Origin Resource Sharing)
+- Cấu hình qua danh sách `cors.allowed-origins` (mặc định: `http://localhost:3000`, `http://localhost:5173`).
+- Cho phép các phương thức: `GET, POST, PUT, PATCH, DELETE, OPTIONS`.
+- Cho phép gửi credentials (`allow-credentials: true`).
+- Expose các header: `Authorization`, `Retry-After`, `X-Share-Token`.
+- Các request `OPTIONS` (preflight) được cấp phép công khai và phản hồi tức thì với mã 200 OK. Request từ origin không được phép sẽ bị chặn với mã 403 Forbidden.
+
+### 8.2. Ràng buộc bảo mật Production (profile `prod`)
+- **Bắt buộc JWT Secret riêng:** Khi kích hoạt profile `prod`, ứng dụng bắt buộc phải nhận biến môi trường `JWT_SECRET` với độ dài tối thiểu 32 ký tự. Nếu để trống hoặc dùng secret mặc định của dev, ứng dụng sẽ từ chối khởi động (fail-fast) ngay lập tức.
+- **Xử lý tài khoản mẫu (`uet@gmail.com`):**
+  - Mặc định ở môi trường dev: Tài khoản mẫu được giữ nguyên (`sample-account.action: keep`) phục vụ kiểm thử và demo.
+  - Khi triển khai production: Cơ chế `SampleAccountSecurityManager` tự động kích hoạt chế độ vô hiệu hóa (`disable`), cập nhật `password_hash` thành chuỗi không thể giải mã (`DISABLED_<uuid>`), ngăn chặn hoàn toàn việc đăng nhập bằng mật khẩu mặc định mà vẫn bảo toàn toàn vẹn dữ liệu cho các sơ đồ liên kết. Có thể cấu hình `sample-account.action: delete` nếu muốn xóa hẳn tài khoản mẫu.
+

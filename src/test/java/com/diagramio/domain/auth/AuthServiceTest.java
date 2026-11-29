@@ -192,6 +192,52 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.refresh("old-token"))
                 .isInstanceOf(UnauthorizedException.class);
         verify(refreshTokenRepository, never()).save(any());
+        verify(refreshTokenRepository, never()).revokeFamily(any(), any());
+    }
+
+    @Test
+    void refreshRejectsRevokedTokenBeyondLeewayRevokesEntireFamily() {
+        UUID familyId = UUID.randomUUID();
+        RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("hacked-token"),
+                NOW.plus(Duration.ofDays(1)), true, familyId, NOW.minusSeconds(10));
+        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("hacked-token"))).thenReturn(Optional.of(token));
+
+        assertThatThrownBy(() -> authService.refresh("hacked-token"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(refreshTokenRepository).revokeFamily(org.mockito.ArgumentMatchers.eq(familyId), org.mockito.ArgumentMatchers.eq(NOW));
+    }
+
+    @Test
+    void refreshRejectsRevokedTokenWithinLeewayWithoutRevokingFamily() {
+        UUID familyId = UUID.randomUUID();
+        // Token bị thu hồi chỉ 2 giây trước (trong khoảng leeway 5 giây, e.g. request in-flight đến chậm)
+        RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("inflight-token"),
+                NOW.plus(Duration.ofDays(1)), true, familyId, NOW.minusSeconds(2));
+        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("inflight-token"))).thenReturn(Optional.of(token));
+
+        assertThatThrownBy(() -> authService.refresh("inflight-token"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        // Khẳng định: Không gọi revokeFamily vì vẫn còn trong thời gian ân hạn leeway
+        verify(refreshTokenRepository, never()).revokeFamily(any(), any());
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void refreshPreservesFamilyId() {
+        UUID familyId = UUID.randomUUID();
+        RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("parent-token"),
+                NOW.plus(Duration.ofDays(1)), false, familyId, null);
+        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("parent-token"))).thenReturn(Optional.of(token));
+        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+
+        authService.refresh("parent-token");
+
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository, times(2)).save(saved.capture());
+        RefreshToken childToken = saved.getAllValues().get(1);
+        assertThat(childToken.familyId()).isEqualTo(familyId);
     }
 
     @Test
@@ -204,10 +250,20 @@ class AuthServiceTest {
 
     @Test
     void refreshRejectsUnknownToken() {
-        when(refreshTokenRepository.findByTokenHash(any())).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByTokenHashWithLock(any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.refresh("made-up"))
                 .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    void refreshUsesPessimisticLock() {
+        storedToken("locked-token", NOW.plusSeconds(60), false);
+        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+
+        authService.refresh("locked-token");
+
+        verify(refreshTokenRepository).findByTokenHashWithLock(AuthService.hash("locked-token"));
     }
 
     // ---- logout ----
@@ -246,6 +302,7 @@ class AuthServiceTest {
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash(rawToken),
                 expiresAt, revoked);
         when(refreshTokenRepository.findByTokenHash(AuthService.hash(rawToken))).thenReturn(Optional.of(token));
+        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash(rawToken))).thenReturn(Optional.of(token));
         return token;
     }
 }
