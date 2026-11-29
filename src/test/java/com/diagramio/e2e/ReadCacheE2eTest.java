@@ -138,6 +138,53 @@ class ReadCacheE2eTest extends E2eTestBase {
     }
 
     @Test
+    void restoreEvictsWarmDiagramCacheAcrossCallersAndFailedRestoreKeepsWarmCache() {
+        Actor owner = registerAndLogin();
+        Actor other = registerAndLogin();
+        String id = createDiagramId(owner);
+        setData(owner, id, dataWith("v1"));
+        String versionId = createVersion(owner, id, "Snapshot v1").path("id").asText();
+        JsonNode updated = setData(owner, id, dataWith("v2"));
+        int versionBeforeRestore = updated.path("version").asInt();
+        setPublic(owner, id, true);
+
+        String editToken = shareToken(owner, id, "edit");
+        String viewToken = shareToken(owner, id, "view");
+        Actor editor = other.withShare(editToken);
+        Actor viewer = other.withShare(viewToken);
+
+        assertThat(getDiagram(owner, id).path("data")).isEqualTo(dataWith("v2"));
+        assertThat(getDiagram(editor, id).path("data")).isEqualTo(dataWith("v2"));
+        assertThat(getDiagram(viewer, id).path("data")).isEqualTo(dataWith("v2"));
+        assertThat(getDiagram(Actor.anonymous(), id).path("data")).isEqualTo(dataWith("v2"));
+        assertThat(get(API + "/shares/" + viewToken).send().json().path("data")).isEqualTo(dataWith("v2"));
+
+        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore")
+                .as(owner).send(), 404);
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+                .as(viewer).send(), 403);
+        assertThat(getDiagram(owner, id).path("data")).isEqualTo(dataWith("v2"));
+
+        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+                .share(editToken).send();
+        assertStatus(restored, 200);
+        assertThat(restored.json().path("diagram").path("data")).isEqualTo(dataWith("v1"));
+        assertThat(restored.json().path("backupVersion").path("data")).isEqualTo(dataWith("v2"));
+        int restoredVersion = restored.json().path("diagram").path("version").asInt();
+        assertThat(restoredVersion).isGreaterThan(versionBeforeRestore);
+
+        for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {
+            JsonNode fresh = getDiagram(caller, id);
+            assertThat(fresh.path("data")).isEqualTo(dataWith("v1"));
+            assertThat(fresh.path("version").asInt()).isEqualTo(restoredVersion);
+        }
+        Res sharedView = get(API + "/shares/" + viewToken).send();
+        assertStatus(sharedView, 200);
+        assertThat(sharedView.json().path("data")).isEqualTo(dataWith("v1"));
+        assertThat(sharedView.json().path("version").asInt()).isEqualTo(restoredVersion);
+    }
+
+    @Test
     void legacyLinksRemainUsableWhileNewLinksHaveFiniteValidatedExpiry() {
         Actor owner = registerAndLogin();
         String id = createDiagramId(owner);

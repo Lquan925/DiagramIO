@@ -9,12 +9,18 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.diagramio.domain.TransactionRunner;
+import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.share.DiagramShare;
+import com.diagramio.domain.version.DiagramVersion;
+import com.diagramio.domain.version.DiagramVersionRepository;
+import com.diagramio.domain.version.DiagramVersionService;
+import com.diagramio.domain.version.RestoreResult;
 import com.diagramio.infrastructure.diagram.DiagramEntity;
 import com.diagramio.infrastructure.diagram.DiagramJpaRepository;
 import com.diagramio.infrastructure.diagram.DiagramMapper;
@@ -27,8 +33,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -36,6 +45,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class ReadCacheAdaptersTest {
 
@@ -139,7 +150,14 @@ class ReadCacheAdaptersTest {
     }
 
     @Test
-    void shareSaveInvalidatesTokenValuesAndPreservesExpiryThroughRealMapper() {
+    void shareSaveInvalidatesOnlySavedTokenAndLeavesOtherTokensWarm() {
+        String otherToken = "other-share";
+        DiagramShare otherShare = new DiagramShare(UUID.randomUUID(), DIAGRAM_ID, otherToken,
+                ShareRole.VIEW, NOW, NOW.plusSeconds(120));
+        when(shareJpa.findByShareToken(otherToken)).thenReturn(Optional.of(shareMapper.toEntity(otherShare)));
+        assertThat(shares.findByShareToken(otherToken).orElseThrow())
+                .usingRecursiveComparison().isEqualTo(otherShare);
+
         DiagramShare downgraded = share(ShareRole.VIEW);
         warmDiagram();
         warmShare();
@@ -148,12 +166,91 @@ class ReadCacheAdaptersTest {
 
         assertThat(shares.save(downgraded)).usingRecursiveComparison().isEqualTo(downgraded);
         assertThat(shares.findByShareToken(TOKEN).orElseThrow()).usingRecursiveComparison().isEqualTo(downgraded);
+        assertThat(shares.findByShareToken(otherToken).orElseThrow())
+                .usingRecursiveComparison().isEqualTo(otherShare);
         assertThat(diagrams.findById(DIAGRAM_ID)).isPresent();
         ArgumentCaptor<DiagramShareEntity> written = ArgumentCaptor.forClass(DiagramShareEntity.class);
         verify(shareJpa).save(written.capture());
         assertThat(shareMapper.toDomain(written.getValue())).usingRecursiveComparison().isEqualTo(downgraded);
         verify(shareJpa, times(2)).findByShareToken(TOKEN);
+        verify(shareJpa, times(1)).findByShareToken(otherToken);
         verify(diagramJpa).findById(DIAGRAM_ID);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void restoreBypassesWarmDiagramCacheAndInvalidatesOnlyAfterCommit(boolean commit) {
+        Diagram cachedBefore = diagram("Current");
+        cachedBefore.setData(UPDATED_DATA);
+        cachedBefore.setVersion(2);
+        Diagram dbInsideTx = diagram("LatestInDb");
+        dbInsideTx.setData(UPDATED_DATA);
+        dbInsideTx.setVersion(2);
+        Diagram persistedAfterRestore = diagram("LatestInDb");
+        persistedAfterRestore.setData(DiagramData.EMPTY);
+        persistedAfterRestore.setVersion(3);
+
+        when(diagramJpa.findById(DIAGRAM_ID)).thenReturn(
+                Optional.of(diagramMapper.toEntity(cachedBefore)),
+                Optional.of(diagramMapper.toEntity(dbInsideTx)),
+                Optional.of(diagramMapper.toEntity(persistedAfterRestore)));
+        when(diagramJpa.saveAndFlush(any(DiagramEntity.class)))
+                .thenReturn(diagramMapper.toEntity(persistedAfterRestore));
+
+        // Warm cache before restore.
+        assertThat(diagrams.findById(DIAGRAM_ID).orElseThrow().getTitle()).isEqualTo("Current");
+
+        UUID versionId = UUID.randomUUID();
+        DiagramVersionRepository versionRepo = mock(DiagramVersionRepository.class);
+        when(versionRepo.findByIdAndDiagramId(versionId, DIAGRAM_ID))
+                .thenReturn(Optional.of(new DiagramVersion(versionId, DIAGRAM_ID, 1, DiagramData.EMPTY,
+                        "Initial", OWNER_ID, NOW.minusSeconds(30))));
+        when(versionRepo.maxVersionNumber(DIAGRAM_ID)).thenReturn(1);
+        when(versionRepo.save(any(DiagramVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AtomicBoolean cacheRemainedWarmBeforeCommit = new AtomicBoolean(false);
+        TransactionRunner txRunner = new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                TransactionSynchronizationManager.initSynchronization();
+                TransactionSynchronizationManager.setActualTransactionActive(true);
+                try {
+                    T result = work.get();
+                    TransactionSynchronizationManager.setActualTransactionActive(false);
+                    cacheRemainedWarmBeforeCommit.set(
+                            "Current".equals(diagrams.findById(DIAGRAM_ID).orElseThrow().getTitle()));
+                    TransactionSynchronizationManager.setActualTransactionActive(true);
+                    List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+                    if (commit) {
+                        syncs.forEach(TransactionSynchronization::afterCommit);
+                    }
+                    syncs.forEach(s -> s.afterCompletion(commit
+                            ? TransactionSynchronization.STATUS_COMMITTED
+                            : TransactionSynchronization.STATUS_ROLLED_BACK));
+                    return result;
+                } finally {
+                    TransactionSynchronizationManager.clear();
+                }
+            }
+        };
+
+        DiagramVersionService versionService = new DiagramVersionService(
+                diagrams, versionRepo, txRunner, Clock.fixed(NOW, ZoneOffset.UTC));
+        RestoreResult result = versionService.restore(DIAGRAM_ID, versionId, Caller.user(OWNER_ID));
+
+        assertThat(result.diagram().getData()).isEqualTo(DiagramData.EMPTY);
+        assertThat(cacheRemainedWarmBeforeCommit).isTrue();
+        if (commit) {
+            Diagram reloaded = diagrams.findById(DIAGRAM_ID).orElseThrow();
+            assertThat(reloaded.getData()).isEqualTo(DiagramData.EMPTY);
+            assertThat(reloaded.getVersion()).isEqualTo(3);
+            verify(diagramJpa, times(3)).findById(DIAGRAM_ID);
+        } else {
+            Diagram stillCached = diagrams.findById(DIAGRAM_ID).orElseThrow();
+            assertThat(stillCached.getTitle()).isEqualTo("Current");
+            assertThat(stillCached.getData()).isEqualTo(UPDATED_DATA);
+            verify(diagramJpa, times(2)).findById(DIAGRAM_ID);
+        }
     }
 
     @Test

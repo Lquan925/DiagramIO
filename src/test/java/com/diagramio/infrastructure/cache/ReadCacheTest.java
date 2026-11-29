@@ -404,6 +404,130 @@ class ReadCacheTest {
         assertThat(cache.findShare(TOKEN, Optional::empty)).isPresent();
     }
 
+    @Test
+    void unrelatedDiagramInvalidationDoesNotRetryInFlightDiagramOrShareLoad() throws Exception {
+        UUID otherId = UUID.randomUUID();
+        Diagram target = diagram(DIAGRAM_ID, "Target");
+        DiagramShare share = share(TOKEN, ShareRole.VIEW, null);
+        InFlightLoader<Diagram> diagramLoader = new InFlightLoader<>(target, Optional.empty());
+        InFlightLoader<DiagramShare> shareLoader = new InFlightLoader<>(share, Optional.empty());
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Optional<Diagram>> diagramResult = executor.submit(() -> cache.findDiagram(DIAGRAM_ID, diagramLoader));
+            Future<Optional<DiagramShare>> shareResult = executor.submit(() -> cache.findShare(TOKEN, shareLoader));
+            assertThat(diagramLoader.started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(shareLoader.started.await(5, TimeUnit.SECONDS)).isTrue();
+
+            cache.diagramChanged(otherId);
+            diagramLoader.release.countDown();
+            shareLoader.release.countDown();
+
+            assertThat(diagramResult.get(5, TimeUnit.SECONDS).orElseThrow())
+                    .usingRecursiveComparison().isEqualTo(target);
+            assertThat(shareResult.get(5, TimeUnit.SECONDS)).contains(share);
+            assertThat(diagramLoader.calls).hasValue(1);
+            assertThat(shareLoader.calls).hasValue(1);
+            assertThat(cache.findDiagram(DIAGRAM_ID, Optional::empty)).isPresent();
+            assertThat(cache.findShare(TOKEN, Optional::empty)).contains(share);
+        } finally {
+            diagramLoader.release.countDown();
+            shareLoader.release.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void shareChangedInvalidatesOnlyMatchingToken() {
+        DiagramShare first = share(TOKEN, ShareRole.EDIT, null);
+        DiagramShare second = share("second", ShareRole.VIEW, null);
+        cache.findShare(TOKEN, () -> Optional.of(first));
+        cache.findShare("second", () -> Optional.of(second));
+
+        cache.shareChanged(TOKEN);
+
+        assertThat(cache.findShare(TOKEN, Optional::empty)).isEmpty();
+        assertThat(cache.findShare("second", Optional::empty)).contains(second);
+    }
+
+    @Test
+    void repeatedConcurrentInvalidationsStopAfterBoundedRetryWithoutCachingStaleValue() throws Exception {
+        Diagram firstAttempt = diagram(DIAGRAM_ID, "First");
+        Diagram secondAttempt = diagram(DIAGRAM_ID, "Second");
+        CountDownLatch attempt1Started = new CountDownLatch(1);
+        CountDownLatch attempt1Release = new CountDownLatch(1);
+        CountDownLatch attempt2Started = new CountDownLatch(1);
+        CountDownLatch attempt2Release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<Diagram>> result = executor.submit(() -> cache.findDiagram(DIAGRAM_ID, () -> {
+                int call = calls.incrementAndGet();
+                if (call == 1) {
+                    attempt1Started.countDown();
+                    awaitLatch(attempt1Release);
+                    return Optional.of(firstAttempt);
+                }
+                if (call == 2) {
+                    attempt2Started.countDown();
+                    awaitLatch(attempt2Release);
+                    return Optional.of(secondAttempt);
+                }
+                throw new AssertionError("Unexpected retry #" + call);
+            }));
+
+            assertThat(attempt1Started.await(5, TimeUnit.SECONDS)).isTrue();
+            cache.diagramChanged(DIAGRAM_ID);
+            attempt1Release.countDown();
+
+            assertThat(attempt2Started.await(5, TimeUnit.SECONDS)).isTrue();
+            cache.diagramChanged(DIAGRAM_ID);
+            attempt2Release.countDown();
+
+            assertThat(result.get(5, TimeUnit.SECONDS).orElseThrow())
+                    .usingRecursiveComparison().isEqualTo(secondAttempt);
+            assertThat(calls).hasValue(2);
+            assertThat(cache.findDiagram(DIAGRAM_ID, Optional::empty)).isEmpty();
+        } finally {
+            attempt1Release.countDown();
+            attempt2Release.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void propertiesRejectInvalidModeCapacityAndTtl() {
+        assertThatThrownBy(() -> new ReadCacheProperties(null, 1024, TTL, 10, TTL))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 0, TTL, 10, TTL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, -1, TTL, 10, TTL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 1024, TTL, 0, TTL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 1024, null, 10, TTL))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 1024, Duration.ZERO, 10, TTL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 1024, TTL, 10, Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReadCacheProperties(ReadCacheProperties.Mode.LOCAL, 1024, Duration.ofDays(365_000), 10, TTL))
+                .isInstanceOf(ArithmeticException.class);
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Test latch timed out");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted", ex);
+        }
+    }
+
     private ReadCache newCache(ReadCacheProperties.Mode mode, long maxWeight, long maxTokens) {
         return new ReadCache(new ReadCacheProperties(mode, maxWeight, TTL, maxTokens, TTL), CLOCK, ticker);
     }

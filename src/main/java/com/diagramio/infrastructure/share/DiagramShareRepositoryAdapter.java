@@ -47,7 +47,7 @@ public class DiagramShareRepositoryAdapter implements DiagramShareRepository {
     public DiagramShare save(DiagramShare share) {
         DiagramShareEntity entity = mapper.toEntity(share);
         DiagramShareEntity saved = jpaRepository.save(entity);
-        cache.sharesChanged();
+        cache.shareChanged(saved.getShareToken());
         return mapper.toDomain(saved);
     }
 

@@ -189,13 +189,14 @@ Khóa sơ đồ là UUID; token dùng khóa SHA-256 trong cache riêng. Không �
 |---|---|
 | Sửa nội dung/metadata, công khai/riêng tư, restore | Xóa sơ đồ theo UUID |
 | Xóa sơ đồ | Xóa sơ đồ và toàn bộ cache token vì database xóa cascade các link |
-| Tạo link, đổi quyền, thu hồi | Xóa toàn bộ cache token; tránh cần thêm reverse index không giới hạn |
+| Tạo link | Xóa đúng khóa SHA-256 của token vừa lưu, giữ nguyên các token khác |
+| Đổi quyền, thu hồi | Xóa toàn bộ cache token; tránh cần thêm reverse index không giới hạn |
 | Hết hạn link | Entry tự hết hạn; kiểm tra đồng hồ vẫn chặn quyền nếu entry chưa được dọn |
 | Rollback | Không công bố dữ liệu chưa commit, không xóa cache vì thay đổi thất bại |
 
-Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Bộ đếm thế hệ ngăn SELECT đang chạy nạp lại dữ liệu cũ sau invalidation. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
+Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Tác vụ nạp cache khi miss theo dõi trạng thái in-flight theo từng khóa và thử lại tối đa 1 lần nếu có invalidation xảy ra trong lúc SELECT, ngăn nạp lại dữ liệu cũ mà không bị livelock dưới tải ghi cao. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
 
-**Nhiều instance phải để `CACHE_MODE=disabled` trên tất cả instance.** TTL ngắn không thay thế đồng bộ invalidation; chỉ thêm Redis cũng chưa giải quyết được race khi nạp cache. Kiểm thử chuyên sâu cache sau restore và nhiều instance được để task tiếp theo; cơ chế bypass transaction và xóa sau commit đã được tích hợp ngay trong thao tác lưu.
+**Nhiều instance phải để `CACHE_MODE=disabled` trên tất cả instance.** TTL ngắn không thay thế đồng bộ invalidation; chỉ thêm Redis cũng chưa giải quyết được race khi nạp cache. Kiểm thử đồng bộ cache khi chạy nhiều instance được thực hiện ở pha sau; cơ chế bypass transaction, xóa sau commit và xóa cache sau restore trên một instance đã được tích hợp và kiểm thử.
 
 ### Đo đọc lặp với và không có cache
 
@@ -220,7 +221,7 @@ Kết quả ngày 16/11/2026 trên Windows, JDK 21.0.4, PostgreSQL `15-alpine` q
 
 Trong 1.000 lượt hot-read, SQL giảm từ 1.600 xuống 0 (100%); mean giảm khoảng 55–78%, p95 giảm khoảng 52–78%. Đây là số đo quan sát của một lượt so sánh, gồm chi phí HTTP/serialize và mạng Docker cục bộ, không phải cam kết độ trễ production.
 
-Kiểm tra: `./mvnw -q -Dcache.mode=local test` qua toàn bộ regression hiện có; `./mvnw -q -Dtest=ShareExpiryMigrationTest test` xác nhận nâng schema V3 → V4 giữ nguyên link cũ và `expires_at = NULL`. Tổng báo cáo Surefire: 543 tests, không lỗi và không skip. Test cache có owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, đổi quyền/thu hồi, chuyển riêng tư, xóa cascade, rollback và race khi nạp lại cache; kiểm thử chuyên sâu restore/đa instance vẫn để task tiếp theo.
+Kiểm tra: `./mvnw -q -Dcache.mode=local test` qua toàn bộ regression hiện có; `./mvnw -q -Dtest=ShareExpiryMigrationTest test` xác nhận nâng schema V3 → V4 giữ nguyên link cũ và `expires_at = NULL`. Tổng báo cáo Surefire: 543 tests, không lỗi và không skip. Test cache có owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, đổi quyền/thu hồi, chuyển riêng tư, restore, xóa cascade, rollback và race khi nạp lại cache; kiểm thử đồng bộ cache khi chạy nhiều instance được để sang pha sau.
 
 ## 6. Kiểm thử tải trên Kaggle
 
