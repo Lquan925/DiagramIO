@@ -2,12 +2,14 @@ package com.diagramio.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.diagramio.config.ReadCacheConfig;
 import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.infrastructure.diagram.DiagramMapper;
 import com.diagramio.infrastructure.diagram.DiagramRepositoryAdapter;
 import java.sql.DriverManager;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +23,8 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -31,9 +35,16 @@ import org.testcontainers.containers.PostgreSQLContainer;
 /** Real PostgreSQL; optionally supply diagramio.test.jdbc-url and username/password. */
 @DataJpaTest(properties = "spring.jpa.show-sql=false")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({DiagramRepositoryAdapter.class, DiagramMapper.class})
+@Import({DiagramRepositoryAdapter.class, DiagramMapper.class, ReadCacheConfig.class})
 @EnabledIf("databaseAvailable")
 class DiagramPaginationIntegrationTest {
+    @TestConfiguration
+    static class ClockConfiguration {
+        @Bean
+        Clock clock() {
+            return Clock.systemUTC();
+        }
+    }
     private static final UUID OWNER = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID OTHER = new UUID(0, 999);
     private static final String SCHEMA = "pagination_test_" + UUID.randomUUID().toString().replace("-", "");

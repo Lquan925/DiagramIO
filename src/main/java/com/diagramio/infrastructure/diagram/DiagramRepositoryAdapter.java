@@ -6,6 +6,7 @@ import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
+import com.diagramio.infrastructure.cache.ReadCache;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -25,11 +26,14 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     private final DiagramJpaRepository repository;
     private final DiagramMapper mapper;
     private final EntityManager entityManager;
+    private final ReadCache cache;
 
-    public DiagramRepositoryAdapter(DiagramJpaRepository repository, DiagramMapper mapper, EntityManager entityManager) {
+    public DiagramRepositoryAdapter(DiagramJpaRepository repository, DiagramMapper mapper,
+                                    EntityManager entityManager, ReadCache cache) {
         this.repository = repository;
         this.mapper = mapper;
         this.entityManager = entityManager;
+        this.cache = cache;
     }
 
     /**
@@ -39,7 +43,9 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     @Override
     public Diagram save(Diagram diagram) {
         try {
-            return mapper.toDomain(repository.saveAndFlush(mapper.toEntity(diagram)));
+            Diagram saved = mapper.toDomain(repository.saveAndFlush(mapper.toEntity(diagram)));
+            cache.diagramChanged(saved.getId());
+            return saved;
         } catch (OptimisticLockingFailureException ex) {
             Integer currentVersion = repository.findById(diagram.getId()).map(DiagramEntity::getVersion).orElse(null);
             throw new OptimisticLockConflictException(diagram.getId(), diagram.getVersion(), currentVersion);
@@ -48,7 +54,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
 
     @Override
     public Optional<Diagram> findById(UUID id) {
-        return repository.findById(id).map(mapper::toDomain);
+        return cache.findDiagram(id, () -> repository.findById(id).map(mapper::toDomain));
     }
 
     @Override
@@ -76,6 +82,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     @Override
     public void deleteById(UUID id) {
         repository.deleteById(id);
+        cache.diagramDeleted(id);
     }
 
     /** A single SQL returns summary metadata and a total, including for an empty page. */
