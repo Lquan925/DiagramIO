@@ -44,8 +44,26 @@ try {
         $taskData = Join-Path $taskRunDirectory 'pgdata'
         & (Join-Path $taskTools 'bin/initdb.exe') -D $taskData -U benchmark --auth=trust --encoding=UTF8 --locale=C
         if ($LASTEXITCODE -ne 0) { throw 'initdb failed.' }
-        & $taskPgCtl -D $taskData -l (Join-Path $taskRunDirectory 'postgres.log') -o "-h 127.0.0.1 -p $Port" -w start
-        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL startup failed.' }
+        # Give pg_ctl file handles rather than PowerShell's captured output pipes:
+        # the background postgres process otherwise keeps those pipes open and
+        # PowerShell waits forever even after pg_ctl has reported a successful start.
+        # WaitForExit waits for pg_ctl only; Start-Process -Wait also waits for its
+        # long-running postgres descendants on Windows.
+        $taskStartProcess = Start-Process -FilePath $taskPgCtl -ArgumentList @(
+            '-D', ('"{0}"' -f $taskData),
+            '-l', ('"{0}"' -f (Join-Path $taskRunDirectory 'postgres.log')),
+            '-o', ('"-h 127.0.0.1 -p {0}"' -f $Port), '-w', 'start'
+        ) -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $taskRunDirectory 'startup.stdout.log') `
+            -RedirectStandardError (Join-Path $taskRunDirectory 'startup.stderr.log')
+        # Retain the process handle before waiting so Windows PowerShell can
+        # still retrieve ExitCode after the short-lived pg_ctl process exits.
+        $taskStartHandle = $taskStartProcess.Handle
+        $taskStartProcess.WaitForExit()
+        $taskStartProcess.Refresh()
+        if ($taskStartProcess.ExitCode -ne 0) {
+            throw "PostgreSQL startup failed; inspect $taskRunDirectory/startup.stderr.log."
+        }
         $taskStarted = $true
         $JdbcUrl = "jdbc:postgresql://127.0.0.1:$Port/postgres"
         $DbUser = 'benchmark'
@@ -56,7 +74,7 @@ try {
     & $Java --class-path $PostgresJdbcJar scripts/performance/DiagramListingBenchmark.java $JdbcUrl $OutputDirectory $Rows $Repeats
     if ($LASTEXITCODE -ne 0) { throw 'Query benchmark failed; inspect output files for partial results.' }
 } finally {
-    if ($taskStarted) {
+    if ($taskStarted -or ($taskData -and (Test-Path -LiteralPath (Join-Path $taskData 'postmaster.pid')))) {
         & $taskPgCtl -D $taskData -m fast -w stop
     }
     $env:BENCHMARK_DB_USER = $taskOldDbUser

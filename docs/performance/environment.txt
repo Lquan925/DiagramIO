@@ -1,22 +1,35 @@
-Measured at UTC: 2026-11-24T08:38:37.405323200Z
+Measured at UTC: 2026-11-30T15:30:44.603764300Z
 OS: Windows 11 10.0 amd64
 Java: 21.0.8; JVM visible processors: 18
 Rows: 100000; owner count: 100; heavy owner: first 20%; public: 10%; payload: 8192 ASCII characters in each node; page size: 20
-Warmup: 10 full sequences per scenario/phase; samples: 30; one sequential JDBC connection; warm cache; times include fetching all result columns but exclude connection acquisition and HTTP.
+Shares: 100000 across first 1000 diagrams (ceil(rows/1000) shares per diagram).
+Warmup: 10 full sequences per scenario/phase; samples: 30; one sequential JDBC connection; warm cache; times include fetching all result columns but exclude connection acquisition, ORM, authentication and HTTP.
+Phases: old_actual = reconstructed baseline unordered entity pages + duplicate count; old_with_sort = same baseline plus stable sort; current_unindexed = production single CTE at V5; optimized = same production CTE with V6 indexes.
+Current SQL extracted from src/main/java/com/diagramio/infrastructure/diagram/DiagramRepositoryAdapter.java; synthetic values are literals (not ORM prepared-statement execution).
+jdbc_sequences_per_second = 1000/mean_ms for one sequential JDBC connection; not HTTP requests/s or concurrent system throughput.
+SHA-256 scripts/performance/DiagramListingBenchmark.java: 9f617286293cac36f44847543a9ef2575ef46a44434b7995ea8418554375a256
+SHA-256 src/main/java/com/diagramio/infrastructure/diagram/DiagramRepositoryAdapter.java: 7475a42f5b4666fefffe94aed4cfc46fea03218d1ce69b2f6d07f6c7f16f4600
+SHA-256 src/main/resources/db/migration/V6__optimize_diagram_listing.sql: 2bd6183a3620b5d59a054116ed4edaf3a50e2fc20aa708e88e30887edb89123a
+returned_text_bytes sums UTF-8 lengths of non-null JDBC getString column values; excludes PostgreSQL wire overhead and is not HTTP response size.
 PostgreSQL: PostgreSQL 16.4, compiled by Visual C++ build 1940, 64-bit
 shared_buffers: 128MB
 work_mem: 4MB
 effective_cache_size: 4GB
 max_parallel_workers_per_gather: 2
 jit: on
-Seed seconds: 39.3496512
-Baseline relation bytes: 883769344
+Seed seconds: 26.670717
+Baseline diagrams relation bytes: 883769344
+Baseline shares relation bytes: 22921216
 Mean JSON text bytes: 8245.8889500000000000
-V4 migration seconds: 0.885916
-Optimized relation bytes: 898293760
-diagrams_pkey: CREATE UNIQUE INDEX diagrams_pkey ON diagram_listing_benchmark_0b9826db7d3f43fdbbf8882d485a3fc4.diagrams USING btree (id)
-idx_diagrams_owner_type_updated_id: CREATE INDEX idx_diagrams_owner_type_updated_id ON diagram_listing_benchmark_0b9826db7d3f43fdbbf8882d485a3fc4.diagrams USING btree (owner_id, diagram_type, updated_at DESC, id DESC)
-idx_diagrams_owner_updated_id: CREATE INDEX idx_diagrams_owner_updated_id ON diagram_listing_benchmark_0b9826db7d3f43fdbbf8882d485a3fc4.diagrams USING btree (owner_id, updated_at DESC, id DESC)
-idx_diagrams_public_updated_id: CREATE INDEX idx_diagrams_public_updated_id ON diagram_listing_benchmark_0b9826db7d3f43fdbbf8882d485a3fc4.diagrams USING btree (updated_at DESC, id DESC) WHERE (is_public = true)
-idx_diagrams_title_upper_trgm: CREATE INDEX idx_diagrams_title_upper_trgm ON diagram_listing_benchmark_0b9826db7d3f43fdbbf8882d485a3fc4.diagrams USING gin (upper((title)::text) gin_trgm_ops)
-Validated: ordered metadata IDs and exact total counts match before/after for every scenario.
+V6 migration seconds: 0.8399204
+Optimized diagrams relation bytes: 898293760
+Optimized shares relation bytes: 23683072
+diagram_shares_pkey: CREATE UNIQUE INDEX diagram_shares_pkey ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagram_shares USING btree (id)
+diagram_shares_share_token_key: CREATE UNIQUE INDEX diagram_shares_share_token_key ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagram_shares USING btree (share_token)
+diagrams_pkey: CREATE UNIQUE INDEX diagrams_pkey ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagrams USING btree (id)
+idx_diagram_shares_diagram_id: CREATE INDEX idx_diagram_shares_diagram_id ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagram_shares USING btree (diagram_id)
+idx_diagrams_owner_type_updated_id: CREATE INDEX idx_diagrams_owner_type_updated_id ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagrams USING btree (owner_id, diagram_type, updated_at DESC, id DESC)
+idx_diagrams_owner_updated_id: CREATE INDEX idx_diagrams_owner_updated_id ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagrams USING btree (owner_id, updated_at DESC, id DESC)
+idx_diagrams_public_updated_id: CREATE INDEX idx_diagrams_public_updated_id ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagrams USING btree (updated_at DESC, id DESC) WHERE (is_public = true)
+idx_diagrams_title_upper_trgm: CREATE INDEX idx_diagrams_title_upper_trgm ON diagram_listing_benchmark_3361b1c1d5e9491d86b4cb3c4b8403fc.diagrams USING gin (upper((title)::text) gin_trgm_ops)
+Validated actual measured first-query IDs and totals against independent count/order queries for every scenario/phase. Sorted phases match exact ordered IDs; old_actual checks filtered membership, unique IDs and page size only because baseline has no ordering guarantee. Shares match the exact ID set.

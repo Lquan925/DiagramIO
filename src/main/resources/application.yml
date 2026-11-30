@@ -14,6 +14,10 @@ spring:
     enabled: true
 
 server:
+  compression:
+    enabled: ${SERVER_COMPRESSION_ENABLED:true}
+    mime-types: application/json
+    min-response-size: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:2KB}
   # Sau proxy/load balancer: dùng X-Forwarded-Host/Proto để ghép đúng địa chỉ bên ngoài (vd. shareUrl)
   forward-headers-strategy: framework
 
@@ -27,4 +31,90 @@ jwt:
   secret: ${JWT_SECRET:dev-only-secret-please-change-it-32chars}
   access-token-minutes: 15
   refresh-token-days: 7
+
+sharing:
+  default-link-ttl: ${SHARING_DEFAULT_LINK_TTL:7d}
+
+cache:
+  mode: ${CACHE_MODE:disabled}
+  diagram-max-weight-bytes: ${CACHE_DIAGRAM_MAX_WEIGHT_BYTES:67108864}
+  diagram-ttl: ${CACHE_DIAGRAM_TTL:60s}
+  share-max-entries: ${CACHE_SHARE_MAX_ENTRIES:10000}
+  share-ttl: ${CACHE_SHARE_TTL:30s}
+
+rate-limit:
+  auth:
+    max-requests: 10
+    window-seconds: 60
+
+cleanup:
+  refresh-tokens:
+    cron: "0 0 3 * * *"
+    retention-days: 7
+    batch-size: 1000
+    max-batches: 10
+
+cors:
+  allowed-origins:
+    - "http://localhost:3000"
+    - "http://localhost:5173"
+    - "http://127.0.0.1:3000"
+    - "http://127.0.0.1:5173"
+  allowed-methods:
+    - GET
+    - POST
+    - PUT
+    - PATCH
+    - DELETE
+    - OPTIONS
+  allowed-headers:
+    - "*"
+  exposed-headers:
+    - Authorization
+    - Retry-After
+    - X-Share-Token
+  allow-credentials: true
+  max-age-seconds: 3600
+
+sample-account:
+  # Hành động với tài khoản mẫu (keep / disable / delete). Mặc định ở dev là keep.
+  action: ${SAMPLE_ACCOUNT_ACTION:keep}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - info
+          - prometheus
+          - metrics
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+    prometheus:
+      enabled: true
+    metrics:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    enable:
+      hikaricp: true
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5, 0.9, 0.95, 0.99
+      sla:
+        http.server.requests: 50ms, 100ms, 200ms, 500ms, 1s, 2s
+
+monitoring:
+  # Token bảo mật truy cập endpoint giám sát /actuator/**
+  secret-token: ${MONITORING_SECRET_TOKEN:monitoring-secret-token-32chars-ok}
+  # Cho phép IP local / loopback truy cập mà không cần token
+  allow-local: true
 

@@ -2,7 +2,9 @@ package com.diagramio.infrastructure.auth;
 
 import com.diagramio.domain.auth.RefreshToken;
 import com.diagramio.domain.auth.RefreshTokenRepository;
+import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** Cài đặt RefreshTokenRepository của domain bằng Spring Data JPA. */
@@ -21,7 +23,22 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
     }
 
     @Override
+    public Optional<RefreshToken> findByTokenHashWithLock(String tokenHash) {
+        return jpaRepository.findByTokenHashWithLock(tokenHash).map(RefreshTokenEntity::toDomain);
+    }
+
+    @Override
     public RefreshToken save(RefreshToken refreshToken) {
         return jpaRepository.save(RefreshTokenEntity.fromDomain(refreshToken)).toDomain();
+    }
+
+    @Override
+    public void revokeFamily(UUID familyId, Instant now) {
+        jpaRepository.revokeFamily(familyId, now);
+    }
+
+    @Override
+    public int deleteExpiredTokensBatch(Instant expiredBefore, Instant revokedBefore, int batchSize) {
+        return jpaRepository.deleteExpiredTokensBatch(expiredBefore, revokedBefore, batchSize);
     }
 }
