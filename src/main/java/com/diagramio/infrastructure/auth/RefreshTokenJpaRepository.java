@@ -21,7 +21,7 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
     Optional<RefreshTokenEntity> findByTokenHashWithLock(@Param("tokenHash") String tokenHash);
 
     /** Thu hồi tất cả các token còn hoạt động trong chuỗi token (familyId). */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update RefreshTokenEntity r set r.revoked = true, r.revokedAt = :now where r.familyId = :familyId and r.revoked = false")
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
 
@@ -29,7 +29,7 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
      * Xóa các token hết hạn và đủ điều kiện theo chính sách lưu giữ theo lô nhỏ (LIMIT :batchSize).
      * Token bị thu hồi chỉ được xóa khi đã thu hồi trước mốc revokedBefore (retention cutoff).
      */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(value = """
         DELETE FROM refresh_tokens

@@ -225,6 +225,50 @@ class AuthServiceTest {
     }
 
     @Test
+    void refreshCommitsFamilyRevocationBeforeThrowingUnauthorized() {
+        UUID familyId = UUID.randomUUID();
+        RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("hacked-token"),
+                NOW.plus(Duration.ofDays(1)), true, familyId, NOW.minusSeconds(10));
+        RefreshTokenRepository repo = mock(RefreshTokenRepository.class);
+        when(repo.findByTokenHashWithLock(AuthService.hash("hacked-token"))).thenReturn(Optional.of(token));
+
+        List<Boolean> committed = new ArrayList<>();
+        TransactionRunner rollbackAwareRunner = new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                try {
+                    T result = work.get();
+                    committed.add(true);
+                    return result;
+                } catch (RuntimeException ex) {
+                    committed.add(false); // rollback như Spring TransactionTemplate
+                    throw ex;
+                }
+            }
+        };
+
+        AuthService service = new AuthService(userRepository, repo,
+                new PasswordHasher() {
+                    @Override
+                    public String hash(String rawPassword) {
+                        return rawPassword;
+                    }
+
+                    @Override
+                    public boolean matches(String rawPassword, String passwordHash) {
+                        return true;
+                    }
+                },
+                user -> "access", rollbackAwareRunner, Duration.ofDays(7), Clock.fixed(NOW, ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.refresh("hacked-token"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(repo).revokeFamily(familyId, NOW);
+        assertThat(committed).containsExactly(true);
+    }
+
+    @Test
     void refreshPreservesFamilyId() {
         UUID familyId = UUID.randomUUID();
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("parent-token"),
