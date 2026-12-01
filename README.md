@@ -117,13 +117,13 @@ Mọi lỗi trả cùng một khung JSON:
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400 | Thiếu trường, sai định dạng, `title` dài hơn 255 ký tự, `data` sai cấu trúc hoặc quá 2 MB, `size` lớn hơn 100, mật khẩu cũ sai                                                                                                                                                                                       |
 | 401 | Chưa xác thực, token sai hoặc hết hạn, sai email hoặc mật khẩu; chỉ cầm `X-Share-Token` khi gọi endpoint cần tài khoản (`/users/me`, đăng xuất, sơ đồ của tôi, quản lý link); bị từ chối trên một sơ đồ khi không có tài khoản lẫn link của sơ đồ đó (ví dụ khách mở sơ đồ riêng tư) |
-| 403 | Đã biết người gọi (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ                                                                                                                                                                                                                   |
-| 404 | Không tìm thấy sơ đồ, phiên bản, link, đường dẫn; token chia sẻ đã bị thu hồi                                                                                                                                                                                                                                                |
-| 405 | Sai method HTTP (header `Allow` liệt kê method hợp lệ)                                                                                                                                                                                                                                                                                  |
-| 409 | Lệch `version` khi cập nhật hoặc lưu phiên bản; email hay username đã tồn tại                                                                                                                                                                                                                                                    |
-| 415 | Sai `Content-Type` (API nhận `application/json`)                                                                                                                                                                                                                                                                                         |
-| 429 | Gửi quá số lượng request cho phép trong một khoảng thời gian (Rate Limit) trên các endpoint xác thực (`/auth/login`, `/auth/register`, `/auth/refresh-token`)                                                                                                                                                                              |
-| 503 | `/health` khi mất kết nối CSDL                                                                                                                                                                                                                                                                                                           |
+| 403 | Đã biết người gọi (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
+| 404 | Không tìm thấy sơ đồ, phiên bản, link, đường dẫn; token chia sẻ đã bị thu hồi hoặc hết hạn |
+| 405 | Sai method HTTP (header `Allow` liệt kê method hợp lệ) |
+| 409 | Lệch `version` khi cập nhật hoặc lưu phiên bản; email hay username đã tồn tại |
+| 415 | Sai `Content-Type` (API nhận `application/json`) |
+| 429 | Gửi quá số lượng request cho phép trong một khoảng thời gian (Rate Limit) trên các endpoint xác thực (`/auth/login`, `/auth/register`, `/auth/refresh-token`) |
+| 503 | `/health` khi mất kết nối CSDL |
 
 ## 5. Cách chạy
 
@@ -165,6 +165,104 @@ Một số việc thường làm khác:
   - Dùng JDK mới hơn 21 (ví dụ 25) thì thêm `-DargLine="-Dnet.bytebuddy.experimental=true"` để Mockito chạy được.
 - Xuất lại đặc tả API sau khi đổi endpoint (app đang chạy): `curl -o docs/openapi.yaml http://localhost:8080/v3/api-docs.yaml`. Khóa được sắp xếp cố định và server là URL tương đối, nên file chỉ thay đổi khi API thay đổi; diff khác rỗng nghĩa là phải commit lại file này.
 - Thay đổi CSDL: thêm file migration mới dạng `V<số>__mo_ta.sql` (hai dấu gạch dưới) trong `src/main/resources/db/migration`, không sửa các file đã có.
+
+### Link chia sẻ có thời hạn
+
+`POST /api/v1/diagrams/{id}/shares` nhận thêm `expiresAt` dạng ISO-8601 UTC. Bỏ qua hoặc gửi `null` thì link mới hết hạn sau `SHARING_DEFAULT_LINK_TTL` (mặc định `7d`); thời điểm chỉ định phải lớn hơn thời gian hiện tại. Response tạo, liệt kê và đổi quyền trả thêm `expiresAt`.
+
+Migration V4 giữ `expires_at = NULL` cho link cũ: các link này tiếp tục không hết hạn để tránh làm hỏng liên kết đã phát hành. Đổi quyền không gia hạn link. Chủ sở hữu vẫn xem và thu hồi được link hết hạn. Tại `now >= expiresAt`, URL chia sẻ trả 404; header `X-Share-Token` không còn cấp quyền, nhưng quyền độc lập từ JWT hoặc sơ đồ công khai vẫn được giữ.
+
+### Cache đọc một instance
+
+Cache Caffeine nằm ở tầng infrastructure, không cache response hay kết quả quyết định quyền. Mỗi request vẫn kiểm tra quyền. Chỉ cache lần đọc thành công theo ID/token, không cache danh sách hoặc kết quả không tồn tại.
+
+| Biến cấu hình | Mặc định | Ý nghĩa |
+|---|---|---|
+| `CACHE_MODE` | `disabled` | `local` để bật; chỉ dùng với **một instance**, không có tiến trình khác ghi trực tiếp CSDL |
+| `CACHE_DIAGRAM_MAX_WEIGHT_BYTES` | `67108864` | 64 MiB trọng số ước lượng: 512 byte metadata + 2 byte mỗi ký tự JSON/tên, không phải giới hạn toàn bộ JVM heap |
+| `CACHE_DIAGRAM_TTL` | `60s` | Thời gian tối đa giữ sơ đồ từ lúc nạp, không kéo dài khi đọc |
+| `CACHE_SHARE_MAX_ENTRIES` | `10000` | Số token tối đa trong cache |
+| `CACHE_SHARE_TTL` | `30s` | TTL token, luôn bị giới hạn thêm bởi thời gian còn lại của link |
+
+Khóa sơ đồ là UUID; token dùng khóa SHA-256 trong cache riêng. Không đưa danh tính người gọi vào khóa, không ghi token ra log. Giá trị sơ đồ được sao chép khi vào/ra cache để sửa thất bại không thay đổi dữ liệu cache; metadata link là bất biến. Dữ liệu token vẫn được kiểm tra hết hạn bằng đồng hồ UTC trên mọi lần sử dụng, kể cả cache hit.
+
+| Thay đổi | Xử lý cache sau commit thành công |
+|---|---|
+| Sửa nội dung/metadata, công khai/riêng tư, restore | Xóa sơ đồ theo UUID |
+| Xóa sơ đồ | Xóa sơ đồ và toàn bộ cache token vì database xóa cascade các link |
+| Tạo link | Xóa đúng khóa SHA-256 của token vừa lưu, giữ nguyên các token khác |
+| Đổi quyền, thu hồi | Xóa toàn bộ cache token; tránh cần thêm reverse index không giới hạn |
+| Hết hạn link | Entry tự hết hạn; kiểm tra đồng hồ vẫn chặn quyền nếu entry chưa được dọn |
+| Rollback | Không công bố dữ liệu chưa commit, không xóa cache vì thay đổi thất bại |
+
+Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Tác vụ nạp cache khi miss theo dõi trạng thái in-flight theo từng khóa và thử lại tối đa 1 lần nếu có invalidation xảy ra trong lúc SELECT, ngăn nạp lại dữ liệu cũ mà không bị livelock dưới tải ghi cao. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
+
+**Nhiều instance phải để `CACHE_MODE=disabled` trên tất cả instance.** TTL ngắn không thay thế đồng bộ invalidation; chỉ thêm Redis cũng chưa giải quyết được race khi nạp cache. Kiểm thử đồng bộ cache khi chạy nhiều instance được thực hiện ở pha sau; cơ chế bypass transaction, xóa sau commit và xóa cache sau restore trên một instance đã được tích hợp và kiểm thử.
+
+### Đo đọc lặp với và không có cache
+
+Test `ReadCacheBenchmarkTest` chạy HTTP thật với PostgreSQL Testcontainers, cùng một sơ đồ công khai khoảng 64 KiB JSON, 40 lượt warm-up rồi 200 lượt đo tuần tự cho từng vai trò/đường truy cập. TTL riêng của benchmark là 10 phút để không lẫn cache hết hạn vào phép đo hot-read; cơ chế TTL được kiểm tra riêng bằng unit test. Hibernate đếm toàn bộ prepared SQL statements trong khoảng đo; số SQL được assert, độ trễ chỉ báo cáo để tránh test phụ thuộc tốc độ máy. Cache đã nóng nên kỳ vọng 0 SQL cho các lượt đo, không có nghĩa cold start hoặc workload có ghi cũng không truy vấn.
+
+```bash
+./mvnw -q -Dtest=ReadCacheBenchmarkTest -Dcache.mode=disabled test
+./mvnw -q -Dtest=ReadCacheBenchmarkTest -Dcache.mode=local test
+```
+
+Chạy hai lệnh lần lượt khi máy không chạy tải khác; giữ nguyên TTL và dataset. Các dòng `CACHE_BENCH` in mode, số lượt, số SQL, mean/p50/p95 HTTP theo ms; đây là smoke benchmark cục bộ, không thay thế kiểm thử tải đồng thời ở mục 6.
+
+Kết quả ngày 16/11/2026 trên Windows, JDK 21.0.4, PostgreSQL `15-alpine` qua Docker Desktop; hai mode chạy tuần tự, không chạy test khác song song:
+
+| Kịch bản | SQL/200 lượt, tắt → bật | Mean HTTP ms, tắt → bật | p95 HTTP ms, tắt → bật |
+|---|---|---|---|
+| Owner qua JWT | 200 → 0 | 13.933 → 6.230 | 16.770 → 8.014 |
+| Editor qua header token | 400 → 0 | 15.774 → 4.048 | 19.875 → 5.777 |
+| Viewer qua header token | 400 → 0 | 14.446 → 3.152 | 19.027 → 4.218 |
+| Anonymous xem công khai | 200 → 0 | 9.141 → 2.873 | 12.732 → 4.062 |
+| URL chia sẻ | 400 → 0 | 12.384 → 3.213 | 15.140 → 4.359 |
+
+Trong 1.000 lượt hot-read, SQL giảm từ 1.600 xuống 0 (100%); mean giảm khoảng 55–78%, p95 giảm khoảng 52–78%. Đây là số đo quan sát của một lượt so sánh, gồm chi phí HTTP/serialize và mạng Docker cục bộ, không phải cam kết độ trễ production.
+
+Kiểm tra: `./mvnw -q -Dcache.mode=local test` qua toàn bộ regression hiện có; `./mvnw -q -Dtest=ShareExpiryMigrationTest test` xác nhận nâng schema V3 → V4 giữ nguyên link cũ và `expires_at = NULL`. Tổng báo cáo Surefire: 543 tests, không lỗi và không skip. Test cache có owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, đổi quyền/thu hồi, chuyển riêng tư, restore, xóa cascade, rollback và race khi nạp lại cache; kiểm thử đồng bộ cache khi chạy nhiều instance được để sang pha sau.
+
+### Truy vấn danh sách và index — phần Quân
+
+Danh sách cá nhân/công khai trả metadata và tổng số bằng **một SQL** dùng CTE `NOT MATERIALIZED`; trang rỗng vẫn trả đúng tổng số. Thứ tự là `updated_at DESC, id DESC`, không tải cột JSON `data`. Tìm kiếm coi `%`, `_` và `!` trong tên là ký tự thông thường.
+
+Migration `V6__optimize_diagram_listing.sql` bổ sung index `(owner_id, updated_at DESC, id DESC)`, `(owner_id, diagram_type, updated_at DESC, id DESC)`, index riêng cho sơ đồ công khai, GIN `pg_trgm` trên `UPPER(title)` và index `diagram_shares.diagram_id`. Index owner đơn cũ được thay bằng index có cùng tiền tố. V4 thời hạn chia sẻ và V5 token family giữ nguyên; V6 không đổi dữ liệu hoặc hợp đồng API.
+
+Chạy lại phép đo bằng JDK 21 từ thư mục repository:
+
+```powershell
+./scripts/performance/Run-DiagramListingBenchmark.ps1 -Java 'C:/Program Files/Java/jdk-21/bin/java.exe'
+```
+
+Mặc định script tạo PostgreSQL 16.4 cục bộ trên `127.0.0.1:55433`, dùng database tạm có tên ngẫu nhiên rồi xóa database đó và dừng server sau khi chạy. Có thể cung cấp `-JdbcUrl`, `-DbUser`, `-DbPassword`, `-PostgresJdbcJar` để dùng một server khác; tài khoản cần quyền tạo database. Script không ghi dữ liệu vào database được chỉ định trong URL.
+
+Kết quả và phương pháp đo nằm trong [docs/performance](docs/performance): CSV tổng hợp, mẫu đo từng lượt, môi trường và `EXPLAIN (ANALYZE, BUFFERS, SETTINGS)`. Benchmark đọc trực tiếp mẫu SQL hiện tại trong `DiagramRepositoryAdapter`, kiểm tra ID/tổng số trả về, so sánh baseline cũ, truy vấn hiện tại trước index và sau V6. Đây là phép đo JDBC tuần tự với cache đã nóng, không bao gồm HTTP hoặc thời gian lấy connection; không dùng số này thay cho thông lượng tải đồng thời của hệ thống.
+
+Số đo ngày 30/11/2026 trên PostgreSQL 16.4, JDK 21.0.8, 100.000 sơ đồ và 100.000 link, 10 lượt warm-up rồi 30 mẫu mỗi kịch bản. Bảng dưới so sánh **cùng truy vấn production 1 SQL**, trước V6 → sau V6:
+
+| Kịch bản | Median ms, trước → sau | p95 ms, trước → sau |
+|---|---|---|
+| Danh sách cá nhân | 7.084 → 1.456 | 8.110 → 1.573 |
+| Cá nhân, lọc loại | 6.523 → 1.220 | 7.216 → 1.353 |
+| Cá nhân, tìm tên | 5.796 → 1.396 | 6.201 → 1.587 |
+| Danh sách công khai | 13.201 → 0.789 | 14.206 → 1.021 |
+| Cá nhân, offset 10.000 | 8.598 → 2.617 | 9.932 → 2.892 |
+| Cá nhân, offset vượt dữ liệu | 8.173 → 8.411 | 9.450 → 9.447 |
+| Link theo diagram_id | 3.906 → 0.250 | 4.359 → 0.450 |
+
+EXPLAIN xác nhận truy vấn tìm tên dùng GIN `idx_diagrams_title_upper_trgm`; tra link chuyển từ sequential scan sang bitmap index scan trên `idx_diagram_shares_diagram_id`. Trang vượt dữ liệu vẫn phải đi qua offset nên không cải thiện median trong lần đo này. CSV lưu đủ các kịch bản, kể cả không có kết quả; baseline cũ được dựng lại riêng và không bảo đảm thứ tự. Đây là kết quả một lần chạy, chưa phải cam kết hiệu năng production.
+
+Kiểm tra riêng phần danh sách và nâng schema:
+
+```bash
+./mvnw -Dtest=DiagramListingMigrationTest,DiagramPaginationIntegrationTest,DiagramControllerTest,DiagramServiceTest,DiagramE2eTest,ArchitectureTest test
+```
+
+Các test database phải thực sự chạy trên PostgreSQL; kiểm tra báo cáo Surefire để tránh coi test bị skip là đạt. `DiagramListingMigrationTest` kiểm tra nâng V5 lên V6 giữ nguyên sơ đồ, link cũ/mới, snapshot, token family, checksum Flyway và xóa cascade.
+
+Kiểm chứng ngày 30/11/2026: các suite ở lệnh trên đều đạt trên JDK 21 và PostgreSQL thật. Toàn bộ `mvn test` chạy 636 test, 633 đạt, 3 thất bại, không có lỗi thực thi hoặc test bị bỏ qua. Ba thất bại auth/cache đã được tái hiện trên main `88fed65` trước thay đổi này; chi tiết trong [validation.txt](docs/performance/validation.txt).
 
 ## 6. Kiểm thử tải trên Kaggle
 
@@ -252,16 +350,16 @@ Toàn bộ hệ thống gồm ứng dụng Spring Boot (Java 21), CSDL PostgreSQ
 
 Baseline cố ý chưa tối ưu. Các hướng dưới đây đều đo được trước và sau bằng cùng kịch bản ở mục 6.
 
-| Thuộc tính                | Hiện trạng                                                                                                                                                                                | Hướng cải tiến                                                                                                                                                                                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hiệu năng truy vấn       | Chỉ có index trên `diagrams.owner_id`. Tìm theo tên dùng `LIKE '%...%'` nên phải quét toàn bộ sơ đồ của người dùng                                                    | Thêm index cho `diagram_shares.diagram_id` và `diagrams.is_public`; dùng `pg_trgm` cho tìm kiếm theo tên                                                                                                                                                                      |
-| Hiệu năng danh sách      | API danh sách không trả `data` nhưng vẫn đọc cả cột này (tới 2 MB mỗi sơ đồ). Mỗi lần lấy danh sách có thể chạy tới 4 câu lệnh (hai lần SELECT, hai lần COUNT) | Chỉ đọc các cột cần thiết; gộp phần đếm vào một câu lệnh hoặc chuyển sang phân trang theo con trỏ, kèm sắp xếp theo `updated_at`                                                                                                                                  |
-| Hiệu năng đọc           | Mọi lần xem sơ đồ và mọi request có `X-Share-Token` đều truy vấn CSDL                                                                                                          | Cache sơ đồ hay được đọc và kết quả tra token (Caffeine khi chạy một bản, Redis khi chạy nhiều bản), xóa cache khi sơ đồ được sửa hoặc link bị thu hồi                                                                                                        |
-| Dung lượng dữ liệu      | Mỗi lần sửa gửi lại toàn bộ `data`; mỗi phiên bản lưu nguyên một bản sao `data`                                                                                           | Nén response bằng gzip; chỉ gửi phần thay đổi (JSON Patch); lưu phiên bản dạng phần khác biệt hoặc nén                                                                                                                                                                    |
-| Khả năng mở rộng        | Chạy một bản app. App không giữ trạng thái phiên (JWT), khóa và `version` nằm trong CSDL                                                                                       | Chạy nhiều bản app sau load balancer (ví dụ `docker compose up --scale app=3` cùng nginx); khi CSDL thành nút thắt thì thêm bản sao chỉ đọc và chỉnh pool kết nối                                                                                                    |
-| Cộng tác thời gian thực | Hai người cùng sửa thì người lưu sau nhận 409 và phải tải lại sơ đồ                                                                                                         | Dùng CRDT (ví dụ Yjs hoặc Automerge) qua WebSocket để các thay đổi tự gộp mà không mất dữ liệu; cấp danh tính khách cho từng người mở link để biết ai đang sửa; khi chạy nhiều bản app cần kênh đồng bộ chung giữa các bản (ví dụ Redis pub/sub) |
-| Bảo mật                   | Không giới hạn số lần đăng nhập sai; link chia sẻ không có hạn dùng; chưa cấu hình CORS nên frontend ở domain khác chưa gọi được API                                | Giới hạn tần suất đăng nhập; phát hiện refresh token bị dùng lại để thu hồi cả chuỗi token; cho link chia sẻ có thời hạn; cấu hình CORS chỉ cho phép domain của frontend                                                                                        |
-| Đo lường                 | Chỉ có `/health`                                                                                                                                                                        | Thêm Spring Boot Actuator và Prometheus để theo dõi thời gian xử lý, pool kết nối, tỉ lệ lỗi trong lúc kiểm thử tải                                                                                                                                                      |
+| Thuộc tính | Hiện trạng | Hướng cải tiến |
+|---|---|---|
+| Hiệu năng truy vấn | V6 đã có index tổng hợp theo owner/loại/thứ tự, index public, GIN `pg_trgm` cho tên và index `diagram_shares.diagram_id`; số đo và EXPLAIN nằm trong `docs/performance` | Theo dõi kế hoạch truy vấn và chi phí ghi khi dữ liệu tăng; chọn thêm index theo số đo |
+| Hiệu năng danh sách | Danh sách cá nhân và công khai chỉ đọc 9 cột metadata, không đọc `data`; một SQL trả cả danh sách và tổng số, kể cả khi trang rỗng. Kết quả được ánh xạ sang `DiagramSummary`, sắp xếp `updated_at DESC, id DESC` | Đo hiệu năng trên dữ liệu thực; cân nhắc phân trang theo con trỏ khi offset lớn |
+| Hiệu năng đọc | Có cache Caffeine opt-in cho sơ đồ và token trên một instance; mặc định tắt | Đo workload thực tế; bổ sung đồng bộ invalidation và kiểm thử khi chạy nhiều instance trước khi bật cache phân tán |
+| Dung lượng dữ liệu | Mỗi lần sửa gửi lại toàn bộ `data`; mỗi phiên bản lưu nguyên một bản sao `data` | Nén response bằng gzip; chỉ gửi phần thay đổi (JSON Patch); lưu phiên bản dạng phần khác biệt hoặc nén |
+| Khả năng mở rộng | Chạy một bản app. App không giữ trạng thái phiên (JWT), khóa và `version` nằm trong CSDL | Chạy nhiều bản app sau load balancer (ví dụ `docker compose up --scale app=3` cùng nginx); khi CSDL thành nút thắt thì thêm bản sao chỉ đọc và chỉnh pool kết nối |
+| Cộng tác thời gian thực | Hai người cùng sửa thì người lưu sau nhận 409 và phải tải lại sơ đồ | Dùng CRDT (ví dụ Yjs hoặc Automerge) qua WebSocket để các thay đổi tự gộp mà không mất dữ liệu; cấp danh tính khách cho từng người mở link để biết ai đang sửa; khi chạy nhiều bản app cần kênh đồng bộ chung giữa các bản (ví dụ Redis pub/sub) |
+| Bảo mật | Link mới có hạn dùng, link cũ không hết hạn; đã có rate limit xác thực (in-memory), phát hiện tái sử dụng refresh token, cấu hình CORS và kiểm tra secret profile `prod` | Cân nhắc thời gian chuyển tiếp cho link cũ; đồng bộ rate limit nhiều instance (ví dụ Redis) |
+| Đo lường | Đã tích hợp Spring Boot Actuator và Prometheus metrics (thời gian phản hồi, tỉ lệ lỗi, HikariCP) | Theo dõi metrics và tối ưu thêm theo kết quả kiểm thử tải |
 
 ## 8. Tài liệu liên quan
 

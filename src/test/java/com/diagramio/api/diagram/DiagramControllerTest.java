@@ -19,13 +19,17 @@ import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramData;
+import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramService;
+import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.DiagramNotFoundException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.share.ShareService;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -186,6 +190,121 @@ class DiagramControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.nodes").isArray())
                 .andExpect(jsonPath("$.data.edges").isArray());
+    }
+
+    @Test
+    void ownerPagePreservesSummaryAndTotals() throws Exception {
+        when(diagramService.getDiagramsByOwner(USER_ID, DiagramType.ERD, "Orders", 1, 2))
+                .thenReturn(new DiagramPage(List.of(summary(false)), 3));
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("diagramType", "ERD").param("title", "Orders")
+                        .param("page", "1").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(DIAGRAM_ID.toString()))
+                .andExpect(jsonPath("$.content[0].title").value("Orders"))
+                .andExpect(jsonPath("$.content[0].diagramType").value("ERD"))
+                .andExpect(jsonPath("$.content[0].version").value(1))
+                .andExpect(jsonPath("$.content[0].isPublic").value(false))
+                .andExpect(jsonPath("$.content[0].ownerId").value(USER_ID.toString()))
+                .andExpect(jsonPath("$.content[0].updatedBy").value(USER_ID.toString()))
+                .andExpect(jsonPath("$.content[0].createdAt").value("2026-01-01T00:00:00Z"))
+                .andExpect(jsonPath("$.content[0].updatedAt").value("2026-01-02T00:00:00Z"))
+                .andExpect(jsonPath("$.content[0].data").doesNotExist())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(2))
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.totalPages").value(2));
+    }
+
+    @Test
+    void emptyOwnerPageRetainsTotal() throws Exception {
+        when(diagramService.getDiagramsByOwner(USER_ID, null, null, 9, 2))
+                .thenReturn(new DiagramPage(List.of(), 3));
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("page", "9").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.totalPages").value(2));
+    }
+
+    @Test
+    void publicEmptyPageIsAnonymousAndHasZeroTotalPages() throws Exception {
+        when(diagramService.getPublicDiagrams(0, 20)).thenReturn(new DiagramPage(List.of(), 0));
+        mockMvc.perform(get("/api/v1/diagrams/public"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.totalPages").value(0));
+    }
+
+    @Test
+    void publicPageIsAnonymousAndContainsSummaryMetadataOnly() throws Exception {
+        when(diagramService.getPublicDiagrams(0, 20))
+                .thenReturn(new DiagramPage(List.of(summary(true)), 1));
+        mockMvc.perform(get("/api/v1/diagrams/public"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(DIAGRAM_ID.toString()))
+                .andExpect(jsonPath("$.content[0].title").value("Orders"))
+                .andExpect(jsonPath("$.content[0].diagramType").value("ERD"))
+                .andExpect(jsonPath("$.content[0].version").value(1))
+                .andExpect(jsonPath("$.content[0].isPublic").value(true))
+                .andExpect(jsonPath("$.content[0].ownerId").value(USER_ID.toString()))
+                .andExpect(jsonPath("$.content[0].updatedBy").value(USER_ID.toString()))
+                .andExpect(jsonPath("$.content[0].createdAt").value("2026-01-01T00:00:00Z"))
+                .andExpect(jsonPath("$.content[0].updatedAt").value("2026-01-02T00:00:00Z"))
+                .andExpect(jsonPath("$.content[0].data").doesNotExist())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1));
+    }
+
+    @Test
+    void expiredShareHeaderStillAllowsPublicDiagramRead() throws Exception {
+        Diagram publicDiagram = diagram();
+        publicDiagram.setPublic(true);
+        when(shareService.resolveShareToken("expired-token")).thenReturn(Optional.empty());
+        when(diagramService.getDiagramById(DIAGRAM_ID, Caller.anonymous())).thenReturn(publicDiagram);
+
+        mockMvc.perform(get("/api/v1/diagrams/{id}", DIAGRAM_ID)
+                        .header("X-Share-Token", "expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(DIAGRAM_ID.toString()))
+                .andExpect(jsonPath("$.isPublic").value(true));
+    }
+
+    @Test
+    void expiredShareHeaderKeepsValidJwtOwner() throws Exception {
+        when(jwtTokenProvider.parseUserId("owner-jwt")).thenReturn(Optional.of(USER_ID));
+        when(shareService.resolveShareToken("expired-token")).thenReturn(Optional.empty());
+        when(diagramService.getDiagramById(DIAGRAM_ID, Caller.user(USER_ID))).thenReturn(diagram());
+
+        mockMvc.perform(get("/api/v1/diagrams/{id}", DIAGRAM_ID)
+                        .header("Authorization", "Bearer owner-jwt")
+                        .header("X-Share-Token", "expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(DIAGRAM_ID.toString()));
+    }
+
+    @Test
+    void expiredShareHeaderDoesNotAllowAnonymousEdit() throws Exception {
+        when(shareService.resolveShareToken("expired-token")).thenReturn(Optional.empty());
+
+        mockMvc.perform(put("/api/v1/diagrams/{id}", DIAGRAM_ID)
+                        .header("X-Share-Token", "expired-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"Orders","diagramType":"ERD","version":1,
+                                 "data":{"nodes":[],"edges":[]}}
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    private DiagramSummary summary(boolean isPublic) {
+        return new DiagramSummary(DIAGRAM_ID, "Orders", DiagramType.ERD, 1, isPublic, USER_ID, USER_ID,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z"));
     }
 
     private Diagram diagram() {

@@ -1,4 +1,4 @@
--- V4: Bổ sung family_id và revoked_at để theo dõi chuỗi token và phát hiện tái sử dụng (Token Reuse Detection)
+-- V5: Bổ sung family_id và revoked_at để theo dõi chuỗi token và phát hiện tái sử dụng (Token Reuse Detection)
 ALTER TABLE refresh_tokens ADD COLUMN family_id UUID;
 ALTER TABLE refresh_tokens ADD COLUMN revoked_at TIMESTAMP WITH TIME ZONE;
 

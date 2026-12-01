@@ -1,0 +1,29 @@
+Validation date: 2026-11-30 (Asia/Saigon)
+Base main: 88fed65c14e616355857d4545f49002fc36f6ae5
+Change: Quân phase 1 completion, V6 indexes and corrected listing benchmark.
+Java: 21.0.8
+Database tests: PostgreSQL 15.20 via postgres:15-alpine Testcontainers.
+Command: mvn test
+Result: 636 tests, 633 passed, 3 failures, 0 errors, 0 skipped; exit code 1.
+
+Passed relevant suites (all test cases, no skipped cases):
+- ArchitectureTest
+- DiagramServiceTest
+- DiagramControllerTest
+- DiagramPaginationIntegrationTest
+- DiagramListingMigrationTest (existing V5 data upgraded to V6)
+- DiagramE2eTest
+
+The same three failing tests were reproduced before this change on base main:
+- RefreshTokenConcurrencyTest.reuseRotatedTokenRevokesEntireChain
+  AuthService throws UnauthorizedException after revokeFamily inside the same
+  transaction, rolling back the family revocation.
+- RepositoryAdaptersTest.revokesFamilyOfRefreshTokens
+  Readback after the JPQL bulk update sees stale managed entity state.
+- ReadCacheE2eTest.restoreEvictsWarmDiagramCacheAcrossCallersAndFailedRestoreKeepsWarmCache
+  The test expects nested diagram.data/diagram.version and backupVersion.data;
+  the actual restore response has top-level data/version and a backup summary.
+
+These existing auth/cache issues are recorded separately; this change does not
+claim that the entire team regression suite is green.
+Benchmark results are a separate sequential JDBC run with PostgreSQL 16.4.
