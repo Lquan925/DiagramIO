@@ -29,7 +29,10 @@ import org.testcontainers.containers.PostgreSQLContainer;
  * so every E2E class shares one container and one cached Spring context. If Docker is not
  * available the static block throws and the suite fails loudly instead of being skipped.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "rate-limit.auth.max-requests=10000"
+)
 public abstract class E2eTestBase {
 
     @ServiceConnection
