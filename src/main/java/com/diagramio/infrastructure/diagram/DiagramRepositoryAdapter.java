@@ -1,6 +1,8 @@
 package com.diagramio.infrastructure.diagram;
 
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCursor;
+import com.diagramio.domain.diagram.DiagramCursorPage;
 import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.diagram.DiagramSummary;
@@ -10,6 +12,8 @@ import com.diagramio.infrastructure.cache.ReadCache;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,17 +64,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     @Override
     public DiagramPage findByOwnerId(UUID ownerId, DiagramType diagramType, String title, int page, int size) {
         var parameters = new LinkedHashMap<String, Object>();
-        parameters.put("ownerId", ownerId);
-        String filter = "owner_id = :ownerId";
-        if (diagramType != null) {
-            filter += " AND diagram_type = :diagramType";
-            parameters.put("diagramType", diagramType.name());
-        }
-        if (title != null && !title.isBlank()) {
-            filter += " AND upper(title) LIKE upper(:title) ESCAPE '!'";
-            parameters.put("title", "%" + title.replace("!", "!!").replace("%", "!%")
-                    .replace("_", "!_") + "%");
-        }
+        String filter = buildOwnerFilter(ownerId, diagramType, title, parameters);
         return findPage(filter, parameters, page, size);
     }
 
@@ -80,9 +74,38 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     }
 
     @Override
+    public DiagramCursorPage findByOwnerIdCursor(UUID ownerId, DiagramType diagramType, String title,
+                                                 DiagramCursor cursor, int size) {
+        var parameters = new LinkedHashMap<String, Object>();
+        String filter = buildOwnerFilter(ownerId, diagramType, title, parameters);
+        return findCursorPage(filter, parameters, cursor, size);
+    }
+
+    @Override
+    public DiagramCursorPage findPublicDiagramsCursor(DiagramCursor cursor, int size) {
+        return findCursorPage("is_public = true", Map.of(), cursor, size);
+    }
+
+    @Override
     public void deleteById(UUID id) {
         repository.deleteById(id);
         cache.diagramDeleted(id);
+    }
+
+    private String buildOwnerFilter(UUID ownerId, DiagramType diagramType, String title,
+                                    Map<String, Object> parameters) {
+        parameters.put("ownerId", ownerId);
+        StringBuilder filter = new StringBuilder("owner_id = :ownerId");
+        if (diagramType != null) {
+            filter.append(" AND diagram_type = :diagramType");
+            parameters.put("diagramType", diagramType.name());
+        }
+        if (title != null && !title.isBlank()) {
+            filter.append(" AND upper(title) LIKE upper(:title) ESCAPE '!'");
+            parameters.put("title", "%" + title.replace("!", "!!").replace("%", "!%")
+                    .replace("_", "!_") + "%");
+        }
+        return filter.toString();
     }
 
     /** A single SQL returns summary metadata and a total, including for an empty page. */
@@ -117,13 +140,52 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
         for (Object[] row : rows) {
             // LEFT JOIN preserves the total-only row when the requested page is empty.
             if (row[0] != null) {
-                content.add(new DiagramSummary((UUID) row[0], (String) row[1],
-                        DiagramType.valueOf((String) row[2]),
-                        ((Number) row[3]).intValue(), (Boolean) row[4], (UUID) row[5], (UUID) row[6],
-                        toInstant(row[7]), toInstant(row[8])));
+                content.add(toDiagramSummary(row));
             }
         }
         return new DiagramPage(content, ((Number) rows.getFirst()[9]).longValue());
+    }
+
+    /** Keyset pagination: đọc tối đa size + 1 dòng theo (updated_at DESC, id DESC), bỏ qua count(*) và OFFSET. */
+    private DiagramCursorPage findCursorPage(String baseFilter, Map<String, Object> baseParameters,
+                                             DiagramCursor cursor, int size) {
+        var parameters = new LinkedHashMap<String, Object>(baseParameters);
+        StringBuilder where = new StringBuilder("(").append(baseFilter).append(")");
+        if (cursor != null) {
+            parameters.put("cursorId", cursor.id());
+            if (cursor.updatedAt() != null) {
+                where.append(" AND (updated_at, id) < (CAST(:cursorUpdatedAt AS timestamptz), CAST(:cursorId AS uuid))");
+                parameters.put("cursorUpdatedAt", OffsetDateTime.ofInstant(cursor.updatedAt(), ZoneOffset.UTC));
+            } else {
+                // PostgreSQL sắp xếp DESC mặc định đặt NULL trước giá trị khác NULL
+                where.append(" AND ((updated_at IS NULL AND id < CAST(:cursorId AS uuid)) OR updated_at IS NOT NULL)");
+            }
+        }
+        String cursorSql = """
+                SELECT id, title, diagram_type, version, is_public, owner_id,
+                       updated_by, created_at, updated_at
+                FROM {h-schema}diagrams
+                WHERE %s
+                ORDER BY updated_at DESC, id DESC
+                LIMIT :limitPlusOne
+                """.formatted(where);
+        var query = entityManager.createNativeQuery(cursorSql);
+        parameters.forEach(query::setParameter);
+        query.setParameter("limitPlusOne", size + 1);
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        var summaries = new ArrayList<DiagramSummary>(rows.size());
+        for (Object[] row : rows) {
+            summaries.add(toDiagramSummary(row));
+        }
+        return DiagramCursorPage.fromWindow(summaries, size);
+    }
+
+    private DiagramSummary toDiagramSummary(Object[] row) {
+        return new DiagramSummary((UUID) row[0], (String) row[1],
+                DiagramType.valueOf((String) row[2]),
+                ((Number) row[3]).intValue(), (Boolean) row[4], (UUID) row[5], (UUID) row[6],
+                toInstant(row[7]), toInstant(row[8]));
     }
 
     private Instant toInstant(Object value) {
