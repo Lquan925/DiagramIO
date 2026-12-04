@@ -2,18 +2,18 @@ package com.diagramio.api.diagram;
 
 import com.diagramio.api.CurrentUser;
 import com.diagramio.api.diagram.dto.CreateDiagramRequest;
+import com.diagramio.api.diagram.dto.DiagramPageResponse;
 import com.diagramio.api.diagram.dto.DiagramResponse;
-import com.diagramio.api.diagram.dto.DiagramSummaryResponse;
 import com.diagramio.api.diagram.dto.UpdateDiagramRequest;
 import com.diagramio.api.dto.ErrorResponse;
-import com.diagramio.api.dto.PageResponse;
 import com.diagramio.config.OpenApiConfig;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCursor;
 import com.diagramio.domain.diagram.DiagramData;
-import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramService;
 import com.diagramio.domain.diagram.DiagramType;
+import com.diagramio.domain.exception.InvalidInputException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -24,7 +24,6 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.net.URI;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -55,18 +54,29 @@ public class DiagramController {
 
     @GetMapping
     @Operation(summary = "Danh sách sơ đồ của tôi",
-            description = "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đa 100).")
+            description = "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đa 100). "
+                    + "Hỗ trợ chế độ offset (page) hoặc keyset cursor (pagination=cursor / cursor) để bỏ qua chi phí đếm tổng.")
     @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @ApiResponse(responseCode = "200", description = "Một trang danh sách sơ đồ (không kèm data)")
-    public PageResponse<DiagramSummaryResponse> getMyDiagrams(
+    public DiagramPageResponse getMyDiagrams(
             @Parameter(description = "Tìm theo tên (không phân biệt hoa thường)") @RequestParam(required = false) String title,
             @Parameter(description = "UML hoặc ERD") @RequestParam(required = false) String diagramType,
-            @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Chỉ số trang từ 0 (chế độ offset)") @RequestParam(required = false) Integer page,
             @RequestParam(defaultValue = "20") int size,
+            @Parameter(description = "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho trang đầu chế độ cursor")
+            @RequestParam(required = false) String cursor,
+            @Parameter(description = "Chế độ phân trang: offset (mặc định) hoặc cursor")
+            @RequestParam(required = false) String pagination,
             @CurrentUser UUID ownerId) {
         DiagramType typeFilter = diagramType == null || diagramType.isBlank() ? null : DiagramType.from(diagramType);
-        DiagramPage result = diagramService.getDiagramsByOwner(ownerId, typeFilter, title, page, size);
-        return pageResponse(result, page, size);
+        if (useCursorPagination(page, cursor, pagination)) {
+            DiagramCursor parsedCursor = DiagramCursor.decodeOptional(cursor);
+            return DiagramPageResponse.fromCursor(
+                    diagramService.getDiagramsByOwnerCursor(ownerId, typeFilter, title, parsedCursor, size), size);
+        }
+        int resolvedPage = page == null ? 0 : page;
+        return DiagramPageResponse.fromOffset(
+                diagramService.getDiagramsByOwner(ownerId, typeFilter, title, resolvedPage, size), resolvedPage, size);
     }
 
     @PostMapping
@@ -90,14 +100,25 @@ public class DiagramController {
     }
 
     @GetMapping("/public")
-    @Operation(summary = "Danh sách sơ đồ công khai", description = "Không cần đăng nhập.")
+    @Operation(summary = "Danh sách sơ đồ công khai",
+            description = "Không cần đăng nhập. Hỗ trợ chế độ offset (page) hoặc keyset cursor (pagination=cursor / cursor).")
     @SecurityRequirements
     @ApiResponse(responseCode = "200", description = "Một trang danh sách sơ đồ công khai (không kèm data)")
-    public PageResponse<DiagramSummaryResponse> getPublicDiagrams(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        DiagramPage result = diagramService.getPublicDiagrams(page, size);
-        return pageResponse(result, page, size);
+    public DiagramPageResponse getPublicDiagrams(
+            @Parameter(description = "Chỉ số trang từ 0 (chế độ offset)") @RequestParam(required = false) Integer page,
+            @RequestParam(defaultValue = "20") int size,
+            @Parameter(description = "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho trang đầu chế độ cursor")
+            @RequestParam(required = false) String cursor,
+            @Parameter(description = "Chế độ phân trang: offset (mặc định) hoặc cursor")
+            @RequestParam(required = false) String pagination) {
+        if (useCursorPagination(page, cursor, pagination)) {
+            DiagramCursor parsedCursor = DiagramCursor.decodeOptional(cursor);
+            return DiagramPageResponse.fromCursor(
+                    diagramService.getPublicDiagramsCursor(parsedCursor, size), size);
+        }
+        int resolvedPage = page == null ? 0 : page;
+        return DiagramPageResponse.fromOffset(
+                diagramService.getPublicDiagrams(resolvedPage, size), resolvedPage, size);
     }
 
     @GetMapping("/{id}")
@@ -147,13 +168,28 @@ public class DiagramController {
         return ResponseEntity.noContent().build();
     }
 
-    private PageResponse<DiagramSummaryResponse> pageResponse(
-            DiagramPage result, int page, int size) {
-        List<DiagramSummaryResponse> content = result.content().stream()
-                .map(DiagramSummaryResponse::from)
-                .toList();
-        long total = result.totalElements();
-        int totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
-        return new PageResponse<>(content, page, size, total, totalPages);
+    private static boolean useCursorPagination(Integer page, String cursor, String pagination) {
+        boolean hasPaginationParam = pagination != null && !pagination.isBlank();
+        boolean useCursor;
+        if (hasPaginationParam) {
+            String normalized = pagination.trim();
+            if ("cursor".equalsIgnoreCase(normalized)) {
+                useCursor = true;
+            } else if ("offset".equalsIgnoreCase(normalized)) {
+                useCursor = false;
+            } else {
+                throw new InvalidInputException("pagination must be offset or cursor");
+            }
+        } else {
+            useCursor = cursor != null;
+        }
+
+        if (useCursor && page != null) {
+            throw new InvalidInputException("Cannot combine page and cursor pagination");
+        }
+        if (!useCursor && cursor != null) {
+            throw new InvalidInputException("Cannot specify cursor with offset pagination");
+        }
+        return useCursor;
     }
 }
