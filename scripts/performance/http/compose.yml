@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      POSTGRES_DB: diagramio_http_bench
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: local-benchmark-only
+    volumes:
+      - bench_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U bench -d diagramio_http_bench]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  app:
+    image: ${BENCH_IMAGE:?Set BENCH_IMAGE}
+    cpus: 2
+    mem_limit: 2g
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/diagramio_http_bench
+      SPRING_DATASOURCE_USERNAME: bench
+      SPRING_DATASOURCE_PASSWORD: local-benchmark-only
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 5
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 5
+      JWT_SECRET: local-http-benchmark-secret-at-least-32-characters
+      CACHE_MODE: disabled
+      SERVER_COMPRESSION_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Xms512m -Xmx1024m
+    ports:
+      - "127.0.0.1:${BENCH_PORT:-18080}:8080"
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://localhost:8080/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+volumes:
+  bench_data:
