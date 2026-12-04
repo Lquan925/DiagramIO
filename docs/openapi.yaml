@@ -434,7 +434,9 @@ paths:
       - Diagrams
   /api/v1/diagrams/{id}/shares:
     get:
-      description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập. Bao gồm cả liên kết đã hết hạn.
+      description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập. Hỗ trợ lọc status
+        (all, active, expired) và phân trang (page từ 0, size 1..100), sắp xếp mới
+        nhất trước.
       operationId: getShares
       parameters:
       - in: path
@@ -443,15 +445,49 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: Lọc theo trạng thái thời hạn
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - all
+          - active
+          - expired
+          default: all
+      - description: Trang từ 0
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+          default: 0
+      - description: Số mục mỗi trang
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          maximum: 100
+          minimum: 1
+          default: 20
       responses:
         "200":
           content:
             '*/*':
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ShareResponse"
-          description: Các liên kết chia sẻ của sơ đồ
+                $ref: "#/components/schemas/PageResponseShareResponse"
+          description: Một trang danh sách liên kết chia sẻ của sơ đồ
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: status không hợp lệ, page âm hoặc size ngoài 1..100
         "401":
           content:
             '*/*':
@@ -1138,6 +1174,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DiagramSummaryResponse"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+    PageResponseShareResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShareResponse"
         page:
           type: integer
           format: int32

@@ -11,6 +11,8 @@ import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.share.DiagramShare;
+import com.diagramio.domain.share.SharePage;
+import com.diagramio.domain.share.ShareStatusFilter;
 import com.diagramio.domain.version.DiagramVersion;
 import com.diagramio.infrastructure.diagram.DiagramMapper;
 import com.diagramio.infrastructure.diagram.DiagramRepositoryAdapter;
@@ -172,6 +174,45 @@ class JpaRepositoriesIntegrationTest {
 
         assertThat(shareRepository.updateRole(share.getId(), share.getDiagramId(), ShareRole.EDIT)).isFalse();
         assertThat(shareRepository.findByShareToken(share.getShareToken())).isEmpty();
+    }
+
+    @Test
+    void listsSharesWithStatusFilterAndStablePagination() {
+        UUID diagramId = newDiagram().getId();
+        UUID otherDiagramId = newDiagram().getId();
+        Instant now = Instant.parse("2026-06-01T12:00:00Z");
+
+        UUID idLow = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID idHigh = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID expiredPastId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        UUID expiredBoundaryId = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        UUID legacyId = UUID.fromString("00000000-0000-0000-0000-000000000005");
+
+        shareRepository.save(new DiagramShare(idLow, diagramId, "active-low", ShareRole.VIEW, now, now.plusSeconds(60)));
+        shareRepository.save(new DiagramShare(idHigh, diagramId, "active-high", ShareRole.EDIT, now, now.plusSeconds(120)));
+        shareRepository.save(new DiagramShare(expiredPastId, diagramId, "expired-past", ShareRole.VIEW,
+                now.minusSeconds(120), now.minusSeconds(1)));
+        shareRepository.save(new DiagramShare(expiredBoundaryId, diagramId, "expired-boundary", ShareRole.VIEW,
+                now.minusSeconds(60), now));
+        shareRepository.save(new DiagramShare(legacyId, diagramId, "legacy", ShareRole.VIEW,
+                now.minusSeconds(300), null));
+        shareRepository.save(new DiagramShare(UUID.randomUUID(), otherDiagramId, "other-diagram",
+                ShareRole.VIEW, now, now.plusSeconds(60)));
+
+        SharePage allPage0 = shareRepository.findByDiagramId(diagramId, ShareStatusFilter.ALL, now, 0, 3);
+        assertThat(allPage0.totalElements()).isEqualTo(5);
+        assertThat(allPage0.content()).extracting(DiagramShare::getId)
+                .containsExactly(idHigh, idLow, expiredBoundaryId);
+
+        SharePage active = shareRepository.findByDiagramId(diagramId, ShareStatusFilter.ACTIVE, now, 0, 10);
+        assertThat(active.totalElements()).isEqualTo(3);
+        assertThat(active.content()).extracting(DiagramShare::getId)
+                .containsExactly(idHigh, idLow, legacyId);
+
+        SharePage expired = shareRepository.findByDiagramId(diagramId, ShareStatusFilter.EXPIRED, now, 0, 10);
+        assertThat(expired.totalElements()).isEqualTo(2);
+        assertThat(expired.content()).extracting(DiagramShare::getId)
+                .containsExactly(expiredBoundaryId, expiredPastId);
     }
 
     @Test

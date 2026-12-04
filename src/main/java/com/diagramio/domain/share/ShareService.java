@@ -26,6 +26,8 @@ import java.util.UUID;
  */
 public class ShareService {
 
+    public static final int MAX_PAGE_SIZE = 100;
+
     private final DiagramShareRepository shareRepository;
     private final DiagramRepository diagramRepository;
     private final DiagramAccess access;
@@ -46,11 +48,16 @@ public class ShareService {
     }
 
     /**
-     * Lấy danh sách liên kết chia sẻ của sơ đồ. Chỉ chủ sở hữu mới có quyền xem.
+     * Lấy danh sách liên kết chia sẻ của sơ đồ có phân trang và lọc theo trạng thái thời hạn.
+     * Chỉ chủ sở hữu mới có quyền xem.
      */
-    public List<DiagramShare> getShares(UUID diagramId, Caller caller) {
+    public SharePage getShares(UUID diagramId, ShareStatusFilter status, int page, int size, Caller caller) {
         Diagram diagram = access.require(diagramId, caller, Permission.MANAGE);
-        return shareRepository.findByDiagramId(diagram.getId());
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new InvalidInputException("page must be non-negative and size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        ShareStatusFilter effectiveStatus = status == null ? ShareStatusFilter.ALL : status;
+        return shareRepository.findByDiagramId(diagram.getId(), effectiveStatus, clock.instant(), page, size);
     }
 
     /**

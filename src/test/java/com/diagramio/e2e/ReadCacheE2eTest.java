@@ -130,6 +130,9 @@ class ReadCacheE2eTest extends E2eTestBase {
         Res changed = patch(sharePath).as(owner).json(obj("role", "view")).send();
         assertStatus(changed, 200);
         assertThat(Instant.parse(changed.json().path("expiresAt").asText())).isEqualTo(expiry);
+        assertThat(items(get(API + "/diagrams/" + id + "/shares?status=expired").as(owner).send().json()))
+                .singleElement().satisfies(s -> assertThat(s.path("shareToken").asText()).isEqualTo(token));
+        assertThat(items(get(API + "/diagrams/" + id + "/shares?status=active").as(owner).send().json())).isEmpty();
         assertError(get(API + "/shares/" + token).send(), 404);
         setPublic(owner, id, true);
         assertStatus(get(API + "/diagrams/" + id).share(token).send(), 200);
@@ -168,9 +171,14 @@ class ReadCacheE2eTest extends E2eTestBase {
         Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
                 .share(editToken).send();
         assertStatus(restored, 200);
-        assertThat(restored.json().path("diagram").path("data")).isEqualTo(dataWith("v1"));
-        assertThat(restored.json().path("backupVersion").path("data")).isEqualTo(dataWith("v2"));
-        int restoredVersion = restored.json().path("diagram").path("version").asInt();
+        assertThat(restored.json().path("diagramId").asText()).isEqualTo(id);
+        assertThat(restored.json().path("data")).isEqualTo(dataWith("v1"));
+        int restoredVersion = restored.json().path("version").asInt();
+        String backupVersionId = restored.json().path("backupVersion").path("id").asText();
+        assertThat(backupVersionId).isNotBlank();
+        Res backupDetail = get(API + "/diagrams/" + id + "/versions/" + backupVersionId).as(owner).send();
+        assertStatus(backupDetail, 200);
+        assertThat(backupDetail.json().path("data")).isEqualTo(dataWith("v2"));
         assertThat(restoredVersion).isGreaterThan(versionBeforeRestore);
 
         for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {
@@ -197,7 +205,10 @@ class ReadCacheE2eTest extends E2eTestBase {
                 .json(obj("role", "view", "expiresAt", "not-a-date")).send(), 400);
         jdbc.update("update diagram_shares set expires_at = null where id = ?",
                 java.util.UUID.fromString(share.path("id").asText()));
-        assertThat(get(API + "/diagrams/" + id + "/shares").as(owner).send().json().get(0).path("expiresAt").isNull()).isTrue();
+        assertThat(items(get(API + "/diagrams/" + id + "/shares").as(owner).send().json()).get(0)
+                .path("expiresAt").isNull()).isTrue();
+        assertThat(items(get(API + "/diagrams/" + id + "/shares?status=active").as(owner).send().json())).hasSize(1);
+        assertThat(items(get(API + "/diagrams/" + id + "/shares?status=expired").as(owner).send().json())).isEmpty();
         String token = share.path("shareToken").asText();
         assertStatus(get(API + "/shares/" + token).send(), 200);
         clock.now = clock.instant().plusSeconds(8 * 86400);

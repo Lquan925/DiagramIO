@@ -256,6 +256,41 @@ class ShareE2eTest extends E2eTestBase {
         assertError(get(shares(UUID.randomUUID().toString())).bearer(a.accessToken()).send(), 404);
     }
 
+    @Test
+    void listSharesSupportsPaginationNewestFirstAndStatusValidation() {
+        Actor owner = registerAndLogin();
+        String id = createDiagramId(owner);
+        String t1 = shareToken(owner, id, "view");
+        String t2 = shareToken(owner, id, "edit");
+        String t3 = shareToken(owner, id, "view");
+
+        Res page0 = get(shares(id) + "?status=active&page=0&size=2").bearer(owner.accessToken()).send();
+        assertStatus(page0, 200);
+        assertThat(page0.json().path("page").asInt()).isEqualTo(0);
+        assertThat(page0.json().path("size").asInt()).isEqualTo(2);
+        assertThat(page0.json().path("totalElements").asLong()).isEqualTo(3L);
+        assertThat(page0.json().path("totalPages").asInt()).isEqualTo(2);
+        assertThat(items(page0.json())).extracting(n -> n.path("shareToken").asText()).containsExactly(t3, t2);
+
+        Res page1 = get(shares(id) + "?status=active&page=1&size=2").bearer(owner.accessToken()).send();
+        assertStatus(page1, 200);
+        assertThat(items(page1.json())).extracting(n -> n.path("shareToken").asText()).containsExactly(t1);
+
+        Res emptyPage = get(shares(id) + "?page=5&size=2").bearer(owner.accessToken()).send();
+        assertStatus(emptyPage, 200);
+        assertThat(items(emptyPage.json())).isEmpty();
+        assertThat(emptyPage.json().path("totalElements").asLong()).isEqualTo(3L);
+        assertThat(emptyPage.json().path("totalPages").asInt()).isEqualTo(2);
+
+        Res expiredPage = get(shares(id) + "?status=expired").bearer(owner.accessToken()).send();
+        assertStatus(expiredPage, 200);
+        assertThat(items(expiredPage.json())).isEmpty();
+
+        assertError(get(shares(id) + "?status=invalid").bearer(owner.accessToken()).send(), 400);
+        assertError(get(shares(id) + "?page=-1").bearer(owner.accessToken()).send(), 400);
+        assertError(get(shares(id) + "?size=101").bearer(owner.accessToken()).send(), 400);
+    }
+
     // ------------------------------------------------------------------ PATCH share
 
     @Test

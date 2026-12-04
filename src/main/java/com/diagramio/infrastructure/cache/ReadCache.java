@@ -14,11 +14,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -32,8 +38,8 @@ public final class ReadCache {
     private final Cache<UUID, Diagram> diagrams;
     private final Cache<String, DiagramShare> shares;
     private final Object monitor = new Object();
-    private final Map<UUID, List<InFlight>> inFlightDiagrams = new HashMap<>();
-    private final Map<String, List<InFlight>> inFlightShares = new HashMap<>();
+    private final Map<UUID, InFlightLoad<Diagram>> activeDiagrams = new HashMap<>();
+    private final Map<String, InFlightLoad<DiagramShare>> activeShares = new HashMap<>();
 
     public ReadCache(ReadCacheProperties properties, Clock clock, Ticker ticker) {
         this.enabled = properties.mode() == ReadCacheProperties.Mode.LOCAL;
@@ -79,13 +85,15 @@ public final class ReadCache {
     }
 
     public Optional<Diagram> findDiagram(UUID id, Supplier<Optional<Diagram>> loader) {
-        return load(diagrams, inFlightDiagrams, id, () -> loader.get().map(ReadCache::copy)).map(ReadCache::copy);
+        return load(diagrams, activeDiagrams, id, () -> loader.get().map(ReadCache::copy),
+                (flight, loaded) -> flight.invalidated).map(ReadCache::copy);
     }
 
     public Optional<DiagramShare> findShare(String token, Supplier<Optional<DiagramShare>> loader) {
         String key = tokenKey(token);
-        Optional<DiagramShare> share = load(shares, inFlightShares, key,
-                () -> loader.get().filter(value -> !value.isExpired(clock.instant())));
+        Optional<DiagramShare> share = load(shares, activeShares, key,
+                () -> loader.get().filter(value -> !value.isExpired(clock.instant())),
+                ReadCache::isShareLoadInvalidated);
         if (share.isPresent() && share.get().isExpired(clock.instant())) {
             synchronized (monitor) {
                 shares.invalidate(key);
@@ -95,52 +103,86 @@ public final class ReadCache {
         return share;
     }
 
-    private <K, V> Optional<V> load(Cache<K, V> cache, Map<K, List<InFlight>> inFlightMap, K key,
-                                    Supplier<Optional<V>> loader) {
+    private <K, V> Optional<V> load(Cache<K, V> cache, Map<K, InFlightLoad<V>> activeLoads, K key,
+                                    Supplier<Optional<V>> loader,
+                                    BiPredicate<InFlightLoad<V>, Optional<V>> isInvalidated) {
         // Locked snapshot/restore reads must observe the database, not an earlier cached version.
         if (!enabled || TransactionSynchronizationManager.isActualTransactionActive()) {
             return loader.get();
         }
         for (int attempt = 1; attempt <= MAX_LOAD_ATTEMPTS; attempt++) {
-            InFlight inFlight;
+            InFlightLoad<V> flight;
+            boolean leader;
             synchronized (monitor) {
                 V cached = cache.getIfPresent(key);
                 if (cached != null) {
                     return Optional.of(cached);
                 }
-                inFlight = new InFlight();
-                inFlightMap.computeIfAbsent(key, ignored -> new ArrayList<>()).add(inFlight);
-            }
-            Optional<V> loaded;
-            try {
-                loaded = loader.get();
-            } catch (RuntimeException | Error ex) {
-                synchronized (monitor) {
-                    removeInFlight(inFlightMap, key, inFlight);
+                InFlightLoad<V> existing = activeLoads.get(key);
+                if (existing != null) {
+                    flight = existing;
+                    leader = false;
+                } else {
+                    flight = new InFlightLoad<>();
+                    activeLoads.put(key, flight);
+                    leader = true;
                 }
-                throw ex;
             }
-            synchronized (monitor) {
-                removeInFlight(inFlightMap, key, inFlight);
-                // A write completed while the SELECT was in flight; retry once or avoid publishing stale data.
-                if (inFlight.invalidated) {
-                    if (attempt < MAX_LOAD_ATTEMPTS) {
-                        continue;
+            LoadOutcome<V> outcome;
+            if (leader) {
+                Optional<V> loaded;
+                try {
+                    loaded = loader.get();
+                } catch (RuntimeException | Error ex) {
+                    synchronized (monitor) {
+                        activeLoads.remove(key, flight);
                     }
-                    return loaded;
+                    flight.future.completeExceptionally(ex);
+                    throw ex;
                 }
-                loaded.ifPresent(value -> cache.put(key, value));
-                return loaded;
+                synchronized (monitor) {
+                    activeLoads.remove(key, flight);
+                    // A write completed while the SELECT was in flight; never publish stale data.
+                    boolean stale = isInvalidated.test(flight, loaded);
+                    if (!stale) {
+                        loaded.ifPresent(value -> cache.put(key, value));
+                    }
+                    outcome = new LoadOutcome<>(loaded, stale);
+                }
+                flight.future.complete(outcome);
+            } else {
+                outcome = awaitFlight(flight);
+            }
+            if (!outcome.invalidated() || attempt == MAX_LOAD_ATTEMPTS) {
+                return outcome.value();
             }
         }
         throw new IllegalStateException("Unreachable");
+    }
+
+    private static <V> LoadOutcome<V> awaitFlight(InFlightLoad<V> flight) {
+        try {
+            return flight.future.get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for cache load", ex);
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("Cache load failed", cause);
+        }
     }
 
     public void diagramChanged(UUID id) {
         afterCommit(() -> {
             synchronized (monitor) {
                 diagrams.invalidate(id);
-                markKeyInvalidated(inFlightDiagrams, id);
+                invalidateActiveKey(activeDiagrams, id);
             }
         });
     }
@@ -149,9 +191,9 @@ public final class ReadCache {
         afterCommit(() -> {
             synchronized (monitor) {
                 diagrams.invalidate(id);
-                markKeyInvalidated(inFlightDiagrams, id);
-                shares.invalidateAll();
-                markAllInvalidated(inFlightShares);
+                invalidateActiveKey(activeDiagrams, id);
+                invalidateSharesMatching(share -> id.equals(share.getDiagramId()));
+                activeShares.values().forEach(flight -> flight.markDiagramIdInvalidated(id));
             }
         });
     }
@@ -161,7 +203,16 @@ public final class ReadCache {
         afterCommit(() -> {
             synchronized (monitor) {
                 shares.invalidate(key);
-                markKeyInvalidated(inFlightShares, key);
+                invalidateActiveKey(activeShares, key);
+            }
+        });
+    }
+
+    public void shareChangedById(UUID shareId) {
+        afterCommit(() -> {
+            synchronized (monitor) {
+                invalidateSharesMatching(share -> shareId.equals(share.getId()));
+                activeShares.values().forEach(flight -> flight.markShareIdInvalidated(shareId));
             }
         });
     }
@@ -170,37 +221,71 @@ public final class ReadCache {
         afterCommit(() -> {
             synchronized (monitor) {
                 shares.invalidateAll();
-                markAllInvalidated(inFlightShares);
+                invalidateAllActive(activeShares);
             }
         });
     }
 
-    private static <K> void removeInFlight(Map<K, List<InFlight>> map, K key, InFlight target) {
-        List<InFlight> list = map.get(key);
-        if (list == null) {
-            return;
+    private void invalidateSharesMatching(Predicate<DiagramShare> predicate) {
+        List<String> keysToInvalidate = new ArrayList<>();
+        for (Map.Entry<String, DiagramShare> entry : shares.asMap().entrySet()) {
+            if (predicate.test(entry.getValue())) {
+                keysToInvalidate.add(entry.getKey());
+            }
         }
-        list.remove(target);
-        if (list.isEmpty()) {
-            map.remove(key);
-        }
-    }
-
-    private static <K> void markKeyInvalidated(Map<K, List<InFlight>> map, K key) {
-        List<InFlight> list = map.get(key);
-        if (list != null) {
-            list.forEach(entry -> entry.invalidated = true);
+        if (!keysToInvalidate.isEmpty()) {
+            shares.invalidateAll(keysToInvalidate);
         }
     }
 
-    private static <K> void markAllInvalidated(Map<K, List<InFlight>> map) {
-        for (List<InFlight> list : map.values()) {
-            list.forEach(entry -> entry.invalidated = true);
+    private static <K, V> void invalidateActiveKey(Map<K, InFlightLoad<V>> map, K key) {
+        InFlightLoad<V> flight = map.remove(key);
+        if (flight != null) {
+            flight.invalidated = true;
         }
     }
 
-    private static final class InFlight {
+    private static <K, V> void invalidateAllActive(Map<K, InFlightLoad<V>> map) {
+        for (InFlightLoad<V> flight : map.values()) {
+            flight.invalidated = true;
+        }
+        map.clear();
+    }
+
+    private static boolean isShareLoadInvalidated(InFlightLoad<DiagramShare> flight, Optional<DiagramShare> loaded) {
+        if (flight.invalidated) {
+            return true;
+        }
+        if (loaded.isEmpty()) {
+            return false;
+        }
+        DiagramShare share = loaded.get();
+        return (flight.invalidatedShareIds != null && flight.invalidatedShareIds.contains(share.getId()))
+                || (flight.invalidatedDiagramIds != null && flight.invalidatedDiagramIds.contains(share.getDiagramId()));
+    }
+
+    private record LoadOutcome<V>(Optional<V> value, boolean invalidated) {
+    }
+
+    private static final class InFlightLoad<V> {
+        final CompletableFuture<LoadOutcome<V>> future = new CompletableFuture<>();
         boolean invalidated;
+        Set<UUID> invalidatedShareIds;
+        Set<UUID> invalidatedDiagramIds;
+
+        void markShareIdInvalidated(UUID shareId) {
+            if (invalidatedShareIds == null) {
+                invalidatedShareIds = new HashSet<>();
+            }
+            invalidatedShareIds.add(shareId);
+        }
+
+        void markDiagramIdInvalidated(UUID diagramId) {
+            if (invalidatedDiagramIds == null) {
+                invalidatedDiagramIds = new HashSet<>();
+            }
+            invalidatedDiagramIds.add(diagramId);
+        }
     }
 
     private void afterCommit(Runnable invalidation) {

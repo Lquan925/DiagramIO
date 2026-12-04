@@ -180,10 +180,10 @@ class CrossCuttingE2eTest extends E2eTestBase {
         assertResponses(paths, API + "/users/me", "get", "200", "401");
         assertResponses(paths, API + "/users/me/password", "patch", "204", "400", "401");
         assertResponses(paths, API + "/shares/{token}", "get", "200", "404");
-        assertResponses(paths, API + "/diagrams/{id}/shares", "get", "200", "401", "403", "404");
+        assertResponses(paths, API + "/diagrams/{id}/shares", "get", "200", "400", "401", "403", "404");
         assertResponses(paths, API + "/diagrams/{id}/shares/{share_id}", "delete", "204", "401", "403", "404");
         JsonNode listShares200 = paths.path(API + "/diagrams/{id}/shares").path("get").path("responses").path("200");
-        assertThat(listShares200.toString()).contains("array").contains("ShareResponse");
+        assertThat(listShares200.toString()).contains("PageResponseShareResponse");
     }
 
     private static void assertResponses(JsonNode paths, String path, String method, String... codes) {
