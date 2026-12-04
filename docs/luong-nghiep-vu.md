@@ -10,6 +10,7 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những 
 6. [Khôi phục phiên bản](#6-khôi-phục-phiên-bản)
 7. [Vòng đời link chia sẻ](#7-vòng-đời-link-chia-sẻ)
 8. [Cấu hình môi trường, bảo mật và CORS](#8-cấu-hình-môi-trường-bảo-mật-và-cors)
+9. [Phân trang danh sách sơ đồ (Offset & Keyset Cursor)](#9-phân-trang-danh-sách-sơ-đồ-offset--keyset-cursor)
 
 Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc kết thúc thành công, hình chữ nhật màu xanh dương là bước xử lý, hình thoi màu vàng là điều kiện và ô bo tròn màu đỏ là kết thúc bằng lỗi. Các đường dẫn trong tài liệu viết gọn, bỏ tiền tố `/api/v1`. Khi có lỗi, API trả về JSON gồm `timestamp`, `status`, `error`, `message`, `path` và dữ liệu không bị thay đổi. Các sơ đồ là file `.drawio.svg` trong thư mục [diagrams](diagrams), mở bằng draw.io (bản web, desktop hoặc extension của VS Code) là sửa được.
 
@@ -139,4 +140,19 @@ Hệ thống tách biệt cấu hình giữa môi trường phát triển/demo (
 - **Xử lý tài khoản mẫu (`uet@gmail.com`):**
   - Mặc định ở môi trường dev: Tài khoản mẫu được giữ nguyên (`sample-account.action: keep`) phục vụ kiểm thử và demo.
   - Khi triển khai production: Cơ chế `SampleAccountSecurityManager` tự động kích hoạt chế độ vô hiệu hóa (`disable`), cập nhật `password_hash` thành chuỗi không thể giải mã (`DISABLED_<uuid>`), ngăn chặn hoàn toàn việc đăng nhập bằng mật khẩu mặc định mà vẫn bảo toàn toàn vẹn dữ liệu cho các sơ đồ liên kết. Có thể cấu hình `sample-account.action: delete` nếu muốn xóa hẳn tài khoản mẫu.
+
+## 9. Phân trang danh sách sơ đồ (Offset & Keyset Cursor)
+
+Endpoint: `GET /diagrams` (của tôi) và `GET /diagrams/public` (công khai).
+
+Cả hai endpoint hỗ trợ hai chế độ phân trang trên cùng đường dẫn để vừa tương thích khách hàng cũ vừa tối ưu cho trang sâu và bỏ qua chi phí đếm tổng:
+
+- **Thứ tự sắp xếp ổn định:** Luôn sắp theo `updated_at DESC, id DESC` (PostgreSQL đặt giá trị `NULL` trước ở thứ tự giảm dần) để tránh nhảy/trùng bản ghi khi có sơ đồ cùng thời điểm cập nhật.
+- **Chế độ Offset (mặc định khi dùng `page` hoặc không truyền `cursor`/`pagination`):** Trả `page, size, totalElements, totalPages` từ một câu SQL CTE duy nhất (đọc metadata, không đọc cột `data`).
+- **Chế độ Keyset Cursor (`pagination=cursor` cho trang đầu, hoặc `cursor=<nextCursor>` cho trang tiếp theo):**
+  - Truy vấn lọc trực tiếp theo khóa `(updated_at, id) < (:cursorUpdatedAt, :cursorId)` (và hỗ trợ riêng nhánh `updated_at IS NULL`) kết hợp `LIMIT size + 1`.
+  - **Không chạy `SELECT count(*)` và không dùng `OFFSET`**: tránh quét toàn bộ tập dữ liệu ở trang đầu/trang rỗng và tránh chi phí bỏ qua dòng ở trang sâu.
+  - Response trả về `content`, `size`, `hasNext` (dựa trên việc có lấy dư được phần tử thứ `size + 1` hay không) và `nextCursor` (mã Base64URL của bản ghi cuối trang nếu `hasNext = true`).
+- **Kiểm tra hợp lệ (400 Bad Request):** Từ chối khi `cursor` sai định dạng, `pagination` khác `offset`/`cursor`, hoặc gửi đồng thời `page` với `cursor`/`pagination=cursor`.
+
 
