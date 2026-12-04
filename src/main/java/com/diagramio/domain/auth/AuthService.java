@@ -76,10 +76,12 @@ public class AuthService {
 
     public AuthTokens login(String email, String rawPassword) {
         // Cùng một thông báo cho sai email và sai mật khẩu, để không lộ email nào đã đăng ký
-        User user = userRepository.findByEmail(normalizeEmail(email))
-                .filter(u -> passwordHasher.matches(rawPassword, u.passwordHash()))
-                .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
-        return issueTokens(user, UUID.randomUUID());
+        return transactionRunner.inTransaction(() -> {
+            User user = userRepository.findByEmailWithLock(normalizeEmail(email))
+                    .filter(u -> passwordHasher.matches(rawPassword, u.passwordHash()))
+                    .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
+            return issueTokens(user, UUID.randomUUID());
+        });
     }
 
     /**
@@ -90,8 +92,14 @@ public class AuthService {
      */
     public AuthTokens refresh(String rawRefreshToken) {
         return transactionRunner.inTransaction(() -> {
+            String tokenHash = hash(rawRefreshToken);
+            UUID userId = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
+                    .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
+            // Chung thứ tự user -> token với đổi mật khẩu để tránh deadlock và token lọt thu hồi.
+            User user = userRepository.findByIdWithLock(userId)
+                    .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
             Instant now = clock.instant();
-            RefreshToken current = refreshTokenRepository.findByTokenHashWithLock(hash(rawRefreshToken))
+            RefreshToken current = refreshTokenRepository.findByTokenHashWithLock(tokenHash)
                     .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
 
             if (current.revoked()) {
@@ -109,8 +117,6 @@ public class AuthService {
             }
 
             refreshTokenRepository.save(current.revoke(now));
-            User user = userRepository.findById(current.userId())
-                    .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
             return issueTokens(user, current.familyId());
         });
     }

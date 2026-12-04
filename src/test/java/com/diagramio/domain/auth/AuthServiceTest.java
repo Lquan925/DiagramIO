@@ -3,6 +3,7 @@ package com.diagramio.domain.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -113,7 +114,7 @@ class AuthServiceTest {
 
     @Test
     void loginReturnsTokensAndStoresOnlyHashOfRefreshToken() {
-        when(userRepository.findByEmail("uet@gmail.com")).thenReturn(Optional.of(USER));
+        when(userRepository.findByEmailWithLock("uet@gmail.com")).thenReturn(Optional.of(USER));
 
         AuthTokens tokens = authService.login("UET@gmail.com", "secret");
 
@@ -130,7 +131,7 @@ class AuthServiceTest {
 
     @Test
     void loginRejectsWrongPassword() {
-        when(userRepository.findByEmail("uet@gmail.com")).thenReturn(Optional.of(USER));
+        when(userRepository.findByEmailWithLock("uet@gmail.com")).thenReturn(Optional.of(USER));
 
         assertThatThrownBy(() -> authService.login("uet@gmail.com", "wrong"))
                 .isInstanceOf(UnauthorizedException.class);
@@ -139,7 +140,7 @@ class AuthServiceTest {
 
     @Test
     void loginRejectsUnknownEmail() {
-        when(userRepository.findByEmail(any())).thenReturn(Optional.empty());
+        when(userRepository.findByEmailWithLock(any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.login("nobody@gmail.com", "secret"))
                 .isInstanceOf(UnauthorizedException.class);
@@ -150,7 +151,7 @@ class AuthServiceTest {
     @Test
     void refreshRevokesOldTokenAndIssuesNewOne() {
         RefreshToken stored = storedToken("old-token", NOW.plusSeconds(60), false);
-        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+        when(userRepository.findByIdWithLock(USER.id())).thenReturn(Optional.of(USER));
 
         AuthTokens tokens = authService.refresh("old-token");
 
@@ -167,7 +168,7 @@ class AuthServiceTest {
     @Test
     void refreshRevokesAndSavesInsideOneTransaction() {
         storedToken("old-token", NOW.plusSeconds(60), false);
-        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+        when(userRepository.findByIdWithLock(USER.id())).thenReturn(Optional.of(USER));
 
         authService.refresh("old-token");
 
@@ -177,12 +178,19 @@ class AuthServiceTest {
     }
 
     @Test
-    void loginDoesNotNeedTransaction() {
-        when(userRepository.findByEmail("uet@gmail.com")).thenReturn(Optional.of(USER));
+    void loginSerializesCredentialCheckAndTokenIssuanceWithPasswordChanges() {
+        when(userRepository.findByEmailWithLock("uet@gmail.com")).thenAnswer(invocation -> {
+            assertThat(insideTransaction).isTrue();
+            return Optional.of(USER);
+        });
 
         authService.login("uet@gmail.com", "secret");
 
-        assertThat(transactionsStarted).isZero(); // chỉ ghi một lần
+        assertThat(transactionsStarted).isEqualTo(1);
+        assertThat(refreshTokenSavedInsideTransaction).containsExactly(true);
+        var calls = inOrder(userRepository, refreshTokenRepository);
+        calls.verify(userRepository).findByEmailWithLock("uet@gmail.com");
+        calls.verify(refreshTokenRepository).save(any());
     }
 
     @Test
@@ -200,7 +208,7 @@ class AuthServiceTest {
         UUID familyId = UUID.randomUUID();
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("hacked-token"),
                 NOW.plus(Duration.ofDays(1)), true, familyId, NOW.minusSeconds(10));
-        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("hacked-token"))).thenReturn(Optional.of(token));
+        stubRefreshToken(token);
 
         assertThatThrownBy(() -> authService.refresh("hacked-token"))
                 .isInstanceOf(UnauthorizedException.class);
@@ -214,7 +222,7 @@ class AuthServiceTest {
         // Token bị thu hồi chỉ 2 giây trước (trong khoảng leeway 5 giây, e.g. request in-flight đến chậm)
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("inflight-token"),
                 NOW.plus(Duration.ofDays(1)), true, familyId, NOW.minusSeconds(2));
-        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("inflight-token"))).thenReturn(Optional.of(token));
+        stubRefreshToken(token);
 
         assertThatThrownBy(() -> authService.refresh("inflight-token"))
                 .isInstanceOf(UnauthorizedException.class);
@@ -229,8 +237,8 @@ class AuthServiceTest {
         UUID familyId = UUID.randomUUID();
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash("parent-token"),
                 NOW.plus(Duration.ofDays(1)), false, familyId, null);
-        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("parent-token"))).thenReturn(Optional.of(token));
-        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+        stubRefreshToken(token);
+        when(userRepository.findByIdWithLock(USER.id())).thenReturn(Optional.of(USER));
 
         authService.refresh("parent-token");
 
@@ -250,20 +258,55 @@ class AuthServiceTest {
 
     @Test
     void refreshRejectsUnknownToken() {
-        when(refreshTokenRepository.findByTokenHashWithLock(any())).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findUserIdByTokenHash(any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.refresh("made-up"))
                 .isInstanceOf(UnauthorizedException.class);
+        verify(userRepository, never()).findByIdWithLock(any());
+        verify(refreshTokenRepository, never()).findByTokenHashWithLock(any());
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test
-    void refreshUsesPessimisticLock() {
+    void refreshRejectsWhenUserDisappearsBeforeLock() {
+        storedToken("old-token", NOW.plusSeconds(60), false);
+        when(userRepository.findByIdWithLock(USER.id())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.refresh("old-token"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(refreshTokenRepository, never()).findByTokenHashWithLock(any());
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void refreshRechecksTokenAfterLockingUser() {
+        storedToken("old-token", NOW.plusSeconds(60), false);
+        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash("old-token")))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.refresh("old-token"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(userRepository).findByIdWithLock(USER.id());
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void refreshLocksUserBeforeTokenToSerializeWithPasswordChanges() {
         storedToken("locked-token", NOW.plusSeconds(60), false);
-        when(userRepository.findById(USER.id())).thenReturn(Optional.of(USER));
+        when(userRepository.findByIdWithLock(USER.id())).thenAnswer(invocation -> {
+            assertThat(insideTransaction).isTrue();
+            return Optional.of(USER);
+        });
 
         authService.refresh("locked-token");
 
-        verify(refreshTokenRepository).findByTokenHashWithLock(AuthService.hash("locked-token"));
+        var calls = inOrder(refreshTokenRepository, userRepository);
+        calls.verify(refreshTokenRepository).findUserIdByTokenHash(AuthService.hash("locked-token"));
+        calls.verify(userRepository).findByIdWithLock(USER.id());
+        calls.verify(refreshTokenRepository).findByTokenHashWithLock(AuthService.hash("locked-token"));
+        assertThat(transactionsStarted).isEqualTo(1);
     }
 
     // ---- logout ----
@@ -302,7 +345,13 @@ class AuthServiceTest {
         RefreshToken token = new RefreshToken(UUID.randomUUID(), USER.id(), AuthService.hash(rawToken),
                 expiresAt, revoked);
         when(refreshTokenRepository.findByTokenHash(AuthService.hash(rawToken))).thenReturn(Optional.of(token));
-        when(refreshTokenRepository.findByTokenHashWithLock(AuthService.hash(rawToken))).thenReturn(Optional.of(token));
+        stubRefreshToken(token);
         return token;
+    }
+
+    private void stubRefreshToken(RefreshToken token) {
+        when(refreshTokenRepository.findUserIdByTokenHash(token.tokenHash())).thenReturn(Optional.of(token.userId()));
+        when(userRepository.findByIdWithLock(token.userId())).thenReturn(Optional.of(USER));
+        when(refreshTokenRepository.findByTokenHashWithLock(token.tokenHash())).thenReturn(Optional.of(token));
     }
 }

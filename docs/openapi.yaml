@@ -920,6 +920,11 @@ paths:
       - Users
   /api/v1/users/me/password:
     patch:
+      description: Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên mọi
+        phiên đăng nhập trong cùng một transaction. Refresh token cũ trả 401 khi làm mới;
+        đăng nhập bằng mật khẩu mới để nhận token mới. Access token đã cấp vẫn có hiệu
+        lực đến khi hết hạn. Mật khẩu cũ sai hoặc dữ liệu không hợp lệ không làm thay đổi
+        mật khẩu hay thu hồi token.
       operationId: changePassword
       requestBody:
         content:
@@ -929,7 +934,7 @@ paths:
         required: true
       responses:
         "204":
-          description: Đã đổi mật khẩu
+          description: Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản
         "400":
           content:
             '*/*':
