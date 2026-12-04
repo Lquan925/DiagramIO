@@ -281,7 +281,7 @@ class DiagramPaginationIntegrationTest {
         assertThat(pub2.nextCursor()).isNull();
         assertCursorOneQuery();
 
-        // Kiểm tra edge case updated_at = NULL (PostgreSQL DESC mặc định đặt NULLS FIRST)
+        // Kiểm tra trường hợp updated_at = NULL vì PostgreSQL DESC mặc định đặt NULLS FIRST
         jdbc.update("UPDATE " + SCHEMA + ".diagrams SET updated_at = NULL WHERE id = ?", id(1));
         insertAt(5, "Null Updated", "UML", false, OWNER, null);
 

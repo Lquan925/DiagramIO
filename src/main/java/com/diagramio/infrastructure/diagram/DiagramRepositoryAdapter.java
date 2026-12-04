@@ -146,7 +146,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
         return new DiagramPage(content, ((Number) rows.getFirst()[9]).longValue());
     }
 
-    /** Keyset pagination: đọc tối đa size + 1 dòng theo (updated_at DESC, id DESC), bỏ qua count(*) và OFFSET. */
+    /** Keyset pagination: đọc tối đa size + 1 dòng theo updated_at DESC, id DESC, bỏ qua count(*) và OFFSET. */
     private DiagramCursorPage findCursorPage(String baseFilter, Map<String, Object> baseParameters,
                                              DiagramCursor cursor, int size) {
         var parameters = new LinkedHashMap<String, Object>(baseParameters);

@@ -54,18 +54,18 @@ public class DiagramController {
 
     @GetMapping
     @Operation(summary = "Danh sách sơ đồ của tôi",
-            description = "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đa 100). "
-                    + "Hỗ trợ chế độ offset (page) hoặc keyset cursor (pagination=cursor / cursor) để bỏ qua chi phí đếm tổng.")
+            description = "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size tối đa 100. "
+                    + "Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor hay cursor để bỏ qua chi phí đếm tổng.")
     @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @ApiResponse(responseCode = "200", description = "Một trang danh sách sơ đồ (không kèm data)")
     public DiagramPageResponse getMyDiagrams(
             @Parameter(description = "Tìm theo tên (không phân biệt hoa thường)") @RequestParam(required = false) String title,
             @Parameter(description = "UML hoặc ERD") @RequestParam(required = false) String diagramType,
-            @Parameter(description = "Chỉ số trang từ 0 (chế độ offset)") @RequestParam(required = false) Integer page,
+            @Parameter(description = "Chỉ số trang từ 0 ở chế độ offset") @RequestParam(required = false) Integer page,
             @RequestParam(defaultValue = "20") int size,
-            @Parameter(description = "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho trang đầu chế độ cursor")
+            @Parameter(description = "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho trang đầu chế độ cursor")
             @RequestParam(required = false) String cursor,
-            @Parameter(description = "Chế độ phân trang: offset (mặc định) hoặc cursor")
+            @Parameter(description = "Chế độ phân trang: offset mặc định hoặc cursor")
             @RequestParam(required = false) String pagination,
             @CurrentUser UUID ownerId) {
         DiagramType typeFilter = diagramType == null || diagramType.isBlank() ? null : DiagramType.from(diagramType);
@@ -101,15 +101,15 @@ public class DiagramController {
 
     @GetMapping("/public")
     @Operation(summary = "Danh sách sơ đồ công khai",
-            description = "Không cần đăng nhập. Hỗ trợ chế độ offset (page) hoặc keyset cursor (pagination=cursor / cursor).")
+            description = "Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor hay cursor.")
     @SecurityRequirements
     @ApiResponse(responseCode = "200", description = "Một trang danh sách sơ đồ công khai (không kèm data)")
     public DiagramPageResponse getPublicDiagrams(
-            @Parameter(description = "Chỉ số trang từ 0 (chế độ offset)") @RequestParam(required = false) Integer page,
+            @Parameter(description = "Chỉ số trang từ 0 ở chế độ offset") @RequestParam(required = false) Integer page,
             @RequestParam(defaultValue = "20") int size,
-            @Parameter(description = "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho trang đầu chế độ cursor")
+            @Parameter(description = "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho trang đầu chế độ cursor")
             @RequestParam(required = false) String cursor,
-            @Parameter(description = "Chế độ phân trang: offset (mặc định) hoặc cursor")
+            @Parameter(description = "Chế độ phân trang: offset mặc định hoặc cursor")
             @RequestParam(required = false) String pagination) {
         if (useCursorPagination(page, cursor, pagination)) {
             DiagramCursor parsedCursor = DiagramCursor.decodeOptional(cursor);

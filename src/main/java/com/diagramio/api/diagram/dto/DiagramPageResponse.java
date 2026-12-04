@@ -8,22 +8,22 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
- * Phản hồi danh sách sơ đồ hỗ trợ cả hai chế độ phân trang:
- * offset (page, size, totalElements, totalPages) và cursor (size, hasNext, nextCursor).
+ * Phản hồi danh sách sơ đồ cho cả hai chế độ phân trang:
+ * offset gồm page, size, totalElements, totalPages và cursor gồm size, hasNext, nextCursor.
  */
 @JsonInclude(Include.NON_NULL)
 public record DiagramPageResponse(
         List<DiagramSummaryResponse> content,
-        @Schema(description = "Chỉ số trang hiện tại (chế độ offset)")
+        @Schema(description = "Chỉ số trang hiện tại ở chế độ offset")
         Integer page,
         int size,
-        @Schema(description = "Tổng số phần tử (chế độ offset)")
+        @Schema(description = "Tổng số phần tử ở chế độ offset")
         Long totalElements,
-        @Schema(description = "Tổng số trang (chế độ offset)")
+        @Schema(description = "Tổng số trang ở chế độ offset")
         Integer totalPages,
-        @Schema(description = "Còn trang tiếp theo hay không (chế độ cursor)")
+        @Schema(description = "Còn trang tiếp theo hay không ở chế độ cursor")
         Boolean hasNext,
-        @Schema(description = "Con trỏ cho trang tiếp theo; bỏ qua ở trang cuối (chế độ cursor)")
+        @Schema(description = "Con trỏ cho trang tiếp theo, bỏ qua ở trang cuối ở chế độ cursor")
         String nextCursor) {
 
     public static DiagramPageResponse fromOffset(DiagramPage result, int page, int size) {

@@ -80,19 +80,19 @@ class DiagramCursorTest {
         DiagramSummary s2 = summary(UUID.fromString("00000000-0000-0000-0000-000000000002"), TS);
         DiagramSummary s3 = summary(UUID.fromString("00000000-0000-0000-0000-000000000001"), TS);
 
-        // Lấy được 3 phần tử cho trang kích thước 2 -> hasNext = true, cắt còn 2 phần tử, nextCursor = s2
+        // Lấy 3 phần tử cho trang kích thước 2 - hasNext = true, cắt còn 2 phần tử, nextCursor = s2
         DiagramCursorPage hasMore = DiagramCursorPage.fromWindow(List.of(s1, s2, s3), 2);
         assertThat(hasMore.content()).containsExactly(s1, s2);
         assertThat(hasMore.hasNext()).isTrue();
         assertThat(hasMore.nextCursor()).isEqualTo(DiagramCursor.from(s2));
 
-        // Đúng bằng size -> hasNext = false, nextCursor = null
+        // Số phần tử đúng bằng size - hasNext = false, nextCursor = null
         DiagramCursorPage exact = DiagramCursorPage.fromWindow(List.of(s1, s2), 2);
         assertThat(exact.content()).containsExactly(s1, s2);
         assertThat(exact.hasNext()).isFalse();
         assertThat(exact.nextCursor()).isNull();
 
-        // Rỗng -> hasNext = false, nextCursor = null
+        // Danh sách rỗng - hasNext = false, nextCursor = null
         DiagramCursorPage empty = DiagramCursorPage.fromWindow(List.of(), 2);
         assertThat(empty.content()).isEmpty();
         assertThat(empty.hasNext()).isFalse();

@@ -174,9 +174,9 @@ paths:
       - Auth
   /api/v1/diagrams:
     get:
-      description: "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đ\
-        a 100). Hỗ trợ chế độ offset (page) hoặc keyset cursor (pagination=cursor /\
-        \ cursor) để bỏ qua chi phí đếm tổng."
+      description: "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size tối đ\
+        a 100. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor\
+        \ hay cursor để bỏ qua chi phí đếm tổng."
       operationId: getMyDiagrams
       parameters:
       - description: Tìm theo tên (không phân biệt hoa thường)
@@ -191,7 +191,7 @@ paths:
         required: false
         schema:
           type: string
-      - description: Chỉ số trang từ 0 (chế độ offset)
+      - description: Chỉ số trang từ 0 ở chế độ offset
         in: query
         name: page
         required: false
@@ -205,14 +205,14 @@ paths:
           type: integer
           format: int32
           default: 20
-      - description: "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho\
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
           \ trang đầu chế độ cursor"
         in: query
         name: cursor
         required: false
         schema:
           type: string
-      - description: "Chế độ phân trang: offset (mặc định) hoặc cursor"
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
         in: query
         name: pagination
         required: false
@@ -278,11 +278,11 @@ paths:
       - Diagrams
   /api/v1/diagrams/public:
     get:
-      description: "Không cần đăng nhập. Hỗ trợ chế độ offset (page) hoặc keyset\
-        \ cursor (pagination=cursor / cursor)."
+      description: "Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset\
+        \ cursor qua pagination=cursor hay cursor."
       operationId: getPublicDiagrams
       parameters:
-      - description: Chỉ số trang từ 0 (chế độ offset)
+      - description: Chỉ số trang từ 0 ở chế độ offset
         in: query
         name: page
         required: false
@@ -296,14 +296,14 @@ paths:
           type: integer
           format: int32
           default: 20
-      - description: "Con trỏ trang tiếp theo (nhận từ nextCursor); truyền rỗng cho\
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
           \ trang đầu chế độ cursor"
         in: query
         name: cursor
         required: false
         schema:
           type: string
-      - description: "Chế độ phân trang: offset (mặc định) hoặc cursor"
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
         in: query
         name: pagination
         required: false
@@ -1060,26 +1060,26 @@ components:
             $ref: "#/components/schemas/DiagramSummaryResponse"
         hasNext:
           type: boolean
-          description: Còn trang tiếp theo hay không (chế độ cursor)
+          description: Còn trang tiếp theo hay không ở chế độ cursor
         nextCursor:
           type: string
-          description: "Con trỏ cho trang tiếp theo; bỏ qua ở trang cuối (chế độ\
-            \ cursor)"
+          description: "Con trỏ cho trang tiếp theo, bỏ qua ở trang cuối ở chế độ\
+            \ cursor"
         page:
           type: integer
           format: int32
-          description: Chỉ số trang hiện tại (chế độ offset)
+          description: Chỉ số trang hiện tại ở chế độ offset
         size:
           type: integer
           format: int32
         totalElements:
           type: integer
           format: int64
-          description: Tổng số phần tử (chế độ offset)
+          description: Tổng số phần tử ở chế độ offset
         totalPages:
           type: integer
           format: int32
-          description: Tổng số trang (chế độ offset)
+          description: Tổng số trang ở chế độ offset
     DiagramResponse:
       type: object
       properties:
