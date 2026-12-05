@@ -18,6 +18,8 @@ import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.exception.UnauthorizedException;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,6 +110,32 @@ class DiagramServiceTest {
                 () -> service.getDiagramsByOwner(ownerId, null, null, 0, DiagramService.MAX_PAGE_SIZE + 1));
         assertThrows(InvalidInputException.class, () -> service.getPublicDiagrams(0, 0));
         assertThrows(InvalidInputException.class, () -> service.getPublicDiagrams(-1, 20));
+        assertThrows(InvalidInputException.class,
+                () -> service.getDiagramsByOwnerCursor(ownerId, null, null, null, DiagramService.MAX_PAGE_SIZE + 1));
+        assertThrows(InvalidInputException.class,
+                () -> service.getDiagramsByOwnerCursor(ownerId, null, null, null, 0));
+        assertThrows(InvalidInputException.class, () -> service.getPublicDiagramsCursor(null, 0));
+        assertThrows(InvalidInputException.class,
+                () -> service.getPublicDiagramsCursor(null, DiagramService.MAX_PAGE_SIZE + 1));
+    }
+
+    @Test
+    void cursorListingNormalizesFilterAndDelegatesToRepository() {
+        UUID ownerId = UUID.randomUUID();
+        DiagramCursor cursor = new DiagramCursor(Instant.parse("2026-01-01T00:00:00Z"), UUID.randomUUID());
+        DiagramCursorPage expectedOwnerPage = new DiagramCursorPage(List.of(), false, null);
+        DiagramCursorPage expectedPublicPage = new DiagramCursorPage(List.of(), false, null);
+
+        when(repository.findByOwnerIdCursor(ownerId, DiagramType.ERD, "Orders", cursor, 20))
+                .thenReturn(expectedOwnerPage);
+        when(repository.findPublicDiagramsCursor(cursor, 15)).thenReturn(expectedPublicPage);
+
+        assertEquals(expectedOwnerPage,
+                service.getDiagramsByOwnerCursor(ownerId, DiagramType.ERD, "  Orders  ", cursor, 20));
+        assertEquals(expectedPublicPage, service.getPublicDiagramsCursor(cursor, 15));
+
+        verify(repository).findByOwnerIdCursor(ownerId, DiagramType.ERD, "Orders", cursor, 20);
+        verify(repository).findPublicDiagramsCursor(cursor, 15);
     }
 
     // ---- phân quyền sửa ----
