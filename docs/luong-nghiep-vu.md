@@ -141,6 +141,12 @@ Hệ thống tách biệt cấu hình giữa môi trường phát triển/demo (
   - Mặc định ở môi trường dev: Tài khoản mẫu được giữ nguyên (`sample-account.action: keep`) phục vụ kiểm thử và demo.
   - Khi triển khai production: Cơ chế `SampleAccountSecurityManager` tự động kích hoạt chế độ vô hiệu hóa (`disable`), cập nhật `password_hash` thành chuỗi không thể giải mã (`DISABLED_<uuid>`), ngăn chặn hoàn toàn việc đăng nhập bằng mật khẩu mặc định mà vẫn bảo toàn toàn vẹn dữ liệu cho các sơ đồ liên kết. Có thể cấu hình `sample-account.action: delete` nếu muốn xóa hẳn tài khoản mẫu.
 
+### 8.3. Giới hạn tần suất xác thực nhiều instance
+- Chế độ mặc định dùng `rate-limit.auth.store=postgres` với bảng `auth_rate_limits` từ migration V7 để toàn bộ instance dùng chung bộ đếm theo khóa `clientIp:endpoint`.
+- Các endpoint `POST /auth/login`, `POST /auth/register` và `POST /auth/refresh-token` cập nhật bộ đếm nguyên tử bằng một câu `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`; vượt ngưỡng `rate-limit.auth.max-requests` trong `rate-limit.auth.window-seconds` sẽ trả về HTTP 429 kèm header `Retry-After`.
+- Khi chạy slice test không khởi tạo CSDL hoặc cấu hình `rate-limit.auth.store=memory`, hệ thống chuyển sang `InMemoryRateLimiter`.
+- `RateLimitCleanupTask` chạy định kỳ theo `cleanup.rate-limits.cron` để xóa bản ghi hết hạn theo từng lô nhỏ giới hạn bởi `batch-size` và `max-batches`.
+
 ## 9. Phân trang danh sách sơ đồ: Offset và Keyset Cursor
 
 Endpoint: `GET /diagrams` cho sơ đồ cá nhân và `GET /diagrams/public` cho sơ đồ công khai.

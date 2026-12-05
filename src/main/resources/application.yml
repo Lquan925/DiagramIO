@@ -44,6 +44,7 @@ cache:
 
 rate-limit:
   auth:
+    store: ${RATE_LIMIT_AUTH_STORE:postgres}
     max-requests: 10
     window-seconds: 60
 
@@ -51,6 +52,10 @@ cleanup:
   refresh-tokens:
     cron: "0 0 3 * * *"
     retention-days: 7
+    batch-size: 1000
+    max-batches: 10
+  rate-limits:
+    cron: "0 */10 * * * *"
     batch-size: 1000
     max-batches: 10
 
