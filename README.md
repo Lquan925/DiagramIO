@@ -383,3 +383,11 @@ Baseline cố ý chưa tối ưu. Các hướng dưới đây đều đo đượ
 - [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản và chia sẻ.
 - [docs/huong-dan-giam-sat-metrics.md](docs/huong-dan-giam-sat-metrics.md): hướng dẫn giám sát hệ thống với Prometheus Metrics & Spring Boot Actuator (thời gian phản hồi, tỷ lệ lỗi, connection pool HikariCP).
 - [docs/bao-cao-cursor-pagination.md](docs/bao-cao-cursor-pagination.md): báo cáo đo hiệu năng và `EXPLAIN ANALYZE` so sánh Offset + `count(*)` với Keyset Cursor pagination, dữ liệu đo tại [docs/performance/cursor](docs/performance/cursor).
+
+### Restore với kiểm tra version client
+
+POST `/api/v1/diagrams/{id}/versions/{version_id}/restore` bắt buộc body `{"expectedVersion":5}`. Lấy version từ GET diagram; không dùng số thứ tự snapshot. Body thiếu hoặc version không hợp lệ trả 400. Version lệch trả 409 và không tạo backup hay đổi sơ đồ; tải lại và xác nhận ý định trước khi thử lại.
+
+### Giới hạn body HTTP
+
+Backend giới hạn tổng body mặc định 8 MiB qua `APP_HTTP_MAX_REQUEST_BODY_SIZE=8MB`, vượt trả 413; data sơ đồ vẫn tối đa 2 MiB và quá ngưỡng trả 400. Giới hạn tổng body được kiểm tra trước controller, kể cả request chunked; mặc định tương ứng Nginx `client_max_body_size 8m`.
