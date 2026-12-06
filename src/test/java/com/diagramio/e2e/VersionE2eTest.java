@@ -408,7 +408,7 @@ class VersionE2eTest extends E2eTestBase {
         JsonNode current = setData(a, id, dataWith("CURRENT"));
         int vBefore = current.path("version").asInt();
 
-        Res r = post(versions(id) + "/" + v1.path("id").asText() + "/restore").bearer(a.accessToken()).send();
+        Res r = post(versions(id) + "/" + v1.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send();
         assertStatus(r, 200);
         JsonNode body = r.json();
         assertThat(body.path("diagramId").asText()).isEqualTo(id);
@@ -444,11 +444,66 @@ class VersionE2eTest extends E2eTestBase {
     }
 
     @Test
+    void concurrentHttpRestoresWithSameVersionHaveOneWinnerAndOneBackup() throws Exception {
+        Actor owner = registerAndLogin();
+        String id = createDiagramId(owner);
+        setData(owner, id, dataWith("SNAPSHOT"));
+        JsonNode target = createVersion(owner, id, "target");
+        JsonNode before = setData(owner, id, dataWith("CURRENT"));
+        int expected = before.path("version").asInt();
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            List<Future<Res>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) results.add(pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("start timed out");
+                return post(versions(id) + "/" + target.path("id").asText() + "/restore")
+                        .as(owner).json(obj("expectedVersion", expected)).send();
+            }));
+            assertThat(ready.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            List<Res> responses = new ArrayList<>();
+            for (var result : results) responses.add(result.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(responses).extracting(Res::status).containsExactlyInAnyOrder(200, 409);
+            Res success = responses.stream().filter(response -> response.status() == 200).findFirst().orElseThrow();
+            String backupId = success.json().path("backupVersion").path("id").asText();
+            assertThat(get(versions(id) + "/" + backupId).as(owner).send().json().path("data"))
+                    .isEqualTo(before.path("data"));
+            assertThat(allPages(owner, versions(id))).hasSize(2);
+            JsonNode after = getDiagram(owner, id);
+            assertThat(after.path("version").asInt()).isEqualTo(expected + 1);
+            assertThat(after.path("data")).isEqualTo(dataWith("SNAPSHOT"));
+        } finally {
+            start.countDown();
+        }
+    }
+
+    @Test
+    void restoreRejectsStaleAndFutureVersionsWithoutCreatingBackup() {
+        Actor a = registerAndLogin();
+        String id = createDiagramId(a);
+        JsonNode original = getDiagram(a, id);
+        JsonNode target = createVersion(a, id, "target");
+        Actor editor = registerAndLogin().withShare(shareToken(a, id, "edit"));
+        setData(editor, id, dataWith("OTHER_USER_CHANGE"));
+        // Compare persisted state: PostgreSQL rounds timestamps to microseconds.
+        JsonNode current = getDiagram(a, id);
+        for (int expected : new int[]{original.path("version").asInt(), current.path("version").asInt() + 1}) {
+            Res response = post(versions(id) + "/" + target.path("id").asText() + "/restore")
+                    .as(a).json(obj("expectedVersion", expected)).send();
+            assertError(response, 409);
+            assertThat(getDiagram(a, id)).isEqualTo(current);
+            assertThat(allPages(a, versions(id))).hasSize(1);
+        }
+    }
+
+    @Test
     void restoreBackupNoteMentionsRestoredVersion() {
         Actor a = registerAndLogin();
         String id = createDiagramId(a);
         JsonNode v1 = createVersion(a, id, "first");
-        Res r = post(versions(id) + "/" + v1.path("id").asText() + "/restore").bearer(a.accessToken()).send();
+        Res r = post(versions(id) + "/" + v1.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send();
         assertStatus(r, 200);
         // flow doc §6: note = "Auto backup before restoring version N"
         assertThat(r.json().path("backupVersion").path("note").asText()).containsIgnoringCase("backup");
@@ -461,9 +516,9 @@ class VersionE2eTest extends E2eTestBase {
         setData(a, id, dataWith("A"));
         JsonNode vA = createVersion(a, id, "A");
         setData(a, id, dataWith("B"));
-        JsonNode restore = post(versions(id) + "/" + vA.path("id").asText() + "/restore").bearer(a.accessToken()).send().json();
+        JsonNode restore = post(versions(id) + "/" + vA.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send().json();
         String backupId = restore.path("backupVersion").path("id").asText();
-        Res undo = post(versions(id) + "/" + backupId + "/restore").bearer(a.accessToken()).send();
+        Res undo = post(versions(id) + "/" + backupId + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send();
         assertStatus(undo, 200);
         assertThat(getDiagram(a, id).path("data")).isEqualTo(dataWith("B"));
     }
@@ -474,7 +529,7 @@ class VersionE2eTest extends E2eTestBase {
         String id = createDiagramId(a);
         JsonNode v1 = createVersion(a, id, "v1");
         JsonNode before = getDiagram(a, id);
-        assertStatus(post(versions(id) + "/" + v1.path("id").asText() + "/restore").bearer(a.accessToken()).send(), 200);
+        assertStatus(post(versions(id) + "/" + v1.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send(), 200);
         // a client still holding the pre-restore version must now get 409
         Res stale = updateDiagram(a, id, before.path("title").asText(), "UML", before.path("version").asInt(), dataWith("Z"), false);
         assertError(stale, 409);
@@ -488,7 +543,7 @@ class VersionE2eTest extends E2eTestBase {
         JsonNode v = createVersion(a, id, "old");
         setData(a, id, dataWith("NEW"));
         String token = shareToken(a, id, "edit");
-        Res r = post(versions(id) + "/" + v.path("id").asText() + "/restore").share(token).send();
+        Res r = post(versions(id) + "/" + v.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).share(token).send();
         assertStatus(r, 200);
         assertThat(getDiagram(a, id).path("data")).isEqualTo(dataWith("OLD"));
     }
@@ -501,7 +556,7 @@ class VersionE2eTest extends E2eTestBase {
         JsonNode v = createVersion(a, id, "old");
         setData(a, id, dataWith("NEW"));
         String token = shareToken(a, id, "view");
-        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").share(token).send(), 403);
+        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).share(token).send(), 403);
         assertThat(getDiagram(a, id).path("data")).isEqualTo(dataWith("NEW"));
         assertThat(items(get(versions(id)).bearer(a.accessToken()).send().json().path("content"))).hasSize(1);
     }
@@ -514,7 +569,7 @@ class VersionE2eTest extends E2eTestBase {
         setData(a, id, dataWith("OLD"));
         JsonNode v = createVersion(a, id, "old");
         setData(a, id, dataWith("NEW"));
-        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").bearer(b.accessToken()).send(), 403);
+        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(b.accessToken()).send(), 403);
         assertThat(getDiagram(a, id).path("data")).isEqualTo(dataWith("NEW"));
         assertThat(items(get(versions(id)).bearer(a.accessToken()).send().json().path("content"))).hasSize(1);
     }
@@ -524,14 +579,14 @@ class VersionE2eTest extends E2eTestBase {
         Actor a = registerAndLogin();
         String id = createDiagramId(a);
         JsonNode v = createVersion(a, id, "old");
-        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").send(), 401);
+        assertError(post(versions(id) + "/" + v.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).send(), 401);
     }
 
     @Test
     void restoreUnknownVersionReturns404AndCreatesNoBackup() {
         Actor a = registerAndLogin();
         String id = createDiagramId(a);
-        assertError(post(versions(id) + "/" + UUID.randomUUID() + "/restore").bearer(a.accessToken()).send(), 404);
+        assertError(post(versions(id) + "/" + UUID.randomUUID() + "/restore").json(obj("expectedVersion", getDiagram(a, id).path("version").asInt())).bearer(a.accessToken()).send(), 404);
         assertThat(items(get(versions(id)).bearer(a.accessToken()).send().json().path("content"))).isEmpty();
     }
 
@@ -543,7 +598,7 @@ class VersionE2eTest extends E2eTestBase {
         setData(a, d1, dataWith("D1"));
         JsonNode v = createVersion(a, d1, "d1");
         setData(a, d2, dataWith("D2"));
-        assertError(post(versions(d2) + "/" + v.path("id").asText() + "/restore").bearer(a.accessToken()).send(), 404);
+        assertError(post(versions(d2) + "/" + v.path("id").asText() + "/restore").json(obj("expectedVersion", getDiagram(a, d2).path("version").asInt())).bearer(a.accessToken()).send(), 404);
         assertThat(getDiagram(a, d2).path("data")).isEqualTo(dataWith("D2"));
         assertThat(items(get(versions(d2)).bearer(a.accessToken()).send().json().path("content"))).isEmpty();
     }
@@ -551,7 +606,7 @@ class VersionE2eTest extends E2eTestBase {
     @Test
     void restoreUnknownDiagramReturns404() {
         Actor a = registerAndLogin();
-        assertError(post(versions(UUID.randomUUID().toString()) + "/" + UUID.randomUUID() + "/restore")
+        assertError(post(versions(UUID.randomUUID().toString()) + "/" + UUID.randomUUID() + "/restore").json(obj("expectedVersion", 0))
                 .bearer(a.accessToken()).send(), 404);
     }
 

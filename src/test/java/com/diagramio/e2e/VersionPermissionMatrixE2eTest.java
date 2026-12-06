@@ -55,7 +55,7 @@ class VersionPermissionMatrixE2eTest extends E2eTestBase {
             assertError(get(base + "?size=101").as(caller).send(), 400);
         } else assertError(read, readStatus);
         Res snapshot = post(base).as(caller).json(obj("note", "new")).send();
-        Res restore = post(detail + "/restore").as(caller).send();
+        Res restore = post(detail + "/restore").json(obj("expectedVersion", current.path("version").asInt())).as(caller).send();
         if (writeStatus == 201) {
             assertStatus(snapshot, 201);
             assertThat(snapshot.json().path("data")).isEqualTo(dataWith("CURRENT"));

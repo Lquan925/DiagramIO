@@ -6,6 +6,7 @@ import com.diagramio.api.version.dto.CreateVersionRequest;
 import com.diagramio.api.version.dto.DiagramVersionResponse;
 import com.diagramio.api.version.dto.DiagramVersionSummaryResponse;
 import com.diagramio.api.version.dto.RestoreVersionResponse;
+import com.diagramio.api.version.dto.RestoreVersionRequest;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.version.DiagramVersion;
 import com.diagramio.domain.version.DiagramVersionService;
@@ -101,13 +102,15 @@ public class DiagramVersionController {
     @PostMapping("/{version_id}/restore")
     @Operation(summary = "Khôi phục sơ đồ về phiên bản đã chọn",
             description = "Owner hoặc editor. Trạng thái hiện tại được tự động lưu thành một snapshot sao lưu "
-                    + "trước khi ghi đè; version của sơ đồ tăng thêm 1.")
+                    + "trước khi ghi đè; version của sơ đồ tăng thêm 1. Body bắt buộc expectedVersion từ GET diagram.")
     @ApiResponse(responseCode = "200", description = "Đã khôi phục")
-    @ApiResponse(responseCode = "409", description = "Sơ đồ vừa bị người khác cập nhật, thử lại",
+    @ApiResponse(responseCode = "409", description = "expectedVersion lệch version hiện tại; tải lại sơ đồ trước khi thử lại",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "400", description = "Body thiếu hoặc expectedVersion không phải số nguyên không âm",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public RestoreVersionResponse restore(@PathVariable("id") UUID diagramId, @PathVariable("version_id") UUID versionId,
-                                          Caller caller) {
+                                          @Valid @RequestBody RestoreVersionRequest request, Caller caller) {
         return RestoreVersionResponse.from(
-                versionService.restore(diagramId, versionId, caller));
+                versionService.restore(diagramId, versionId, request.expectedVersion(), caller));
     }
 }
