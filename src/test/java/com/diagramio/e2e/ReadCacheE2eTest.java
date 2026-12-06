@@ -159,13 +159,18 @@ class ReadCacheE2eTest extends E2eTestBase {
         assertThat(getDiagram(Actor.anonymous(), id).path("data")).isEqualTo(dataWith("v2"));
         assertThat(get(API + "/shares/" + viewToken).send().json().path("data")).isEqualTo(dataWith("v2"));
 
-        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore")
+        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(owner).send(), 404);
-        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(viewer).send(), 403);
         assertThat(getDiagram(owner, id).path("data")).isEqualTo(dataWith("v2"));
 
-        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        JsonNode warmBefore = getDiagram(owner, id);
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+                .as(owner).json(obj("expectedVersion", warmBefore.path("version").asInt() - 1)).send(), 409);
+        assertThat(getDiagram(owner, id)).isEqualTo(warmBefore);
+        assertThat(allPages(owner, API + "/diagrams/" + id + "/versions")).hasSize(1);
+        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .share(editToken).send();
         assertStatus(restored, 200);
         JsonNode restoredBody = restored.json();

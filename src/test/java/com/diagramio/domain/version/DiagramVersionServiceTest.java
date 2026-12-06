@@ -85,7 +85,7 @@ class DiagramVersionServiceTest {
                 .thenReturn(Optional.of(version(versionId, 1, OLD_DATA)));
 
         service.createVersion(diagramId, "x", null, Caller.user(ownerId));
-        service.restore(diagramId, versionId, Caller.user(ownerId));
+        service.restore(diagramId, versionId, diagram.getVersion(), Caller.user(ownerId));
 
         InOrder order = inOrder(versionRepository, diagramRepository);
         order.verify(versionRepository).lockDiagram(diagramId);
@@ -200,6 +200,29 @@ class DiagramVersionServiceTest {
                 .isInstanceOf(NotFoundException.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {4, 6})
+    void restoreRejectsMismatchedVersionBeforeReadingSnapshotOrWriting(int expected) {
+        UUID target = UUID.randomUUID();
+        assertThatThrownBy(() -> service.restore(diagramId, target, expected, Caller.user(ownerId)))
+                .isInstanceOf(OptimisticLockConflictException.class);
+        InOrder order = inOrder(versionRepository, diagramRepository);
+        order.verify(versionRepository).lockDiagram(diagramId);
+        order.verify(diagramRepository).findById(diagramId);
+        verify(versionRepository, never()).findByIdAndDiagramId(any(), any());
+        verify(versionRepository, never()).save(any());
+        verify(diagramRepository, never()).save(any());
+        assertThat(diagram.getData()).isEqualTo(CURRENT_DATA);
+        assertThat(diagram.getVersion()).isEqualTo(5);
+    }
+
+    @Test
+    void restoreChecksPermissionBeforeReportingVersionConflict() {
+        assertThatThrownBy(() -> service.restore(diagramId, UUID.randomUUID(), 0,
+                Caller.shareToken(diagramId, ShareRole.VIEW))).isInstanceOf(ForbiddenException.class);
+        verify(versionRepository, never()).save(any());
+    }
+
     // ---------- restore ----------
 
     @Test
@@ -209,7 +232,7 @@ class DiagramVersionServiceTest {
                 .thenReturn(Optional.of(version(versionId, 2, OLD_DATA)));
         when(versionRepository.maxVersionNumber(diagramId)).thenReturn(7);
 
-        RestoreResult result = service.restore(diagramId, versionId, Caller.user(ownerId));
+        RestoreResult result = service.restore(diagramId, versionId, diagram.getVersion(), Caller.user(ownerId));
 
         InOrder order = inOrder(versionRepository, diagramRepository);
         ArgumentCaptor<DiagramVersion> backup = ArgumentCaptor.forClass(DiagramVersion.class);
@@ -234,7 +257,7 @@ class DiagramVersionServiceTest {
         when(versionRepository.findByIdAndDiagramId(versionId, diagramId))
                 .thenReturn(Optional.of(version(versionId, 1, OLD_DATA)));
 
-        RestoreResult result = service.restore(diagramId, versionId, Caller.shareToken(diagramId, ShareRole.EDIT));
+        RestoreResult result = service.restore(diagramId, versionId, diagram.getVersion(), Caller.shareToken(diagramId, ShareRole.EDIT));
 
         assertThat(result.diagram().getData()).isEqualTo(OLD_DATA);
         assertThat(result.diagram().getUpdatedBy()).isNull();
@@ -244,7 +267,7 @@ class DiagramVersionServiceTest {
     void viewerCannotRestoreAndNothingIsWritten() {
         UUID versionId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> service.restore(diagramId, versionId, Caller.shareToken(diagramId, ShareRole.VIEW)))
+        assertThatThrownBy(() -> service.restore(diagramId, versionId, diagram.getVersion(), Caller.shareToken(diagramId, ShareRole.VIEW)))
                 .isInstanceOf(ForbiddenException.class);
         verify(versionRepository, never()).save(any());
         verify(diagramRepository, never()).save(any());
@@ -256,7 +279,7 @@ class DiagramVersionServiceTest {
         UUID versionId = UUID.randomUUID();
         when(versionRepository.findByIdAndDiagramId(versionId, diagramId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.restore(diagramId, versionId, Caller.user(ownerId)))
+        assertThatThrownBy(() -> service.restore(diagramId, versionId, diagram.getVersion(), Caller.user(ownerId)))
                 .isInstanceOf(NotFoundException.class);
         verify(versionRepository, never()).save(any());
         verify(diagramRepository, never()).save(any());

@@ -69,7 +69,7 @@ class RestoreAtomicityIntegrationTest {
                 assertThat(concurrent.getVersion()).isEqualTo(before.getVersion());
                 throw new RuntimeException("injected restore write failure");
             }).when(diagrams).save(any(Diagram.class));
-            assertThatThrownBy(() -> versions.restore(d.getId(), target.id(), OWNER))
+            assertThatThrownBy(() -> versions.restore(d.getId(), target.id(), before.getVersion(), OWNER))
                     .isInstanceOf(RuntimeException.class).hasMessage("injected restore write failure");
         }
         assertThat(jdbc.queryForObject("select count(*) from diagram_versions where diagram_id = ?",

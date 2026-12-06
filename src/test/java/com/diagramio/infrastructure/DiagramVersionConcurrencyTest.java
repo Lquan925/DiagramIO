@@ -67,27 +67,46 @@ class DiagramVersionConcurrencyTest {
     }
 
     @Test
-    void concurrentRestoresQueueUpAndEachBacksUpThePreviousState() throws Exception {
+    void concurrentRestoresWithSameExpectedVersionHaveOneWinner() throws Exception {
         Diagram diagram = newDiagram(DATA_A);
-        DiagramVersion snapshotA = versionService.createVersion(diagram.getId(), "A", null, OWNER);
+        var target = versionService.createVersion(diagram.getId(), "target", null, OWNER);
         diagram.setData(DATA_B);
-        int versionBefore = diagramRepository.save(diagram).getVersion();
+        int before = diagramRepository.save(diagram).getVersion();
+        List<Boolean> outcomes = runConcurrently(2, i -> () -> {
+            try {
+                versionService.restore(diagram.getId(), target.id(), before, OWNER);
+                return true;
+            } catch (com.diagramio.domain.exception.OptimisticLockConflictException expected) {
+                return false;
+            }
+        });
+        assertThat(outcomes).containsExactlyInAnyOrder(true, false);
+        var history = versionService.listVersions(diagram.getId(), OWNER, 0, 100);
+        assertThat(history.totalElements()).isEqualTo(2);
+        assertThat(history.content().get(0).versionNumber()).isEqualTo(2);
+        var backup = versionService.getVersion(diagram.getId(), history.content().get(0).id(), OWNER);
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(backup.data().json()))
+                .isEqualTo(new com.fasterxml.jackson.databind.ObjectMapper().readTree(DATA_B.json()));
+        var after = diagramRepository.findById(diagram.getId()).orElseThrow();
+        assertThat(after.getVersion()).isEqualTo(before + 1);
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(after.getData().json()))
+                .isEqualTo(new com.fasterxml.jackson.databind.ObjectMapper().readTree(DATA_A.json()));
+    }
 
-        List<RestoreResult> results = runConcurrently(10,
-                i -> () -> versionService.restore(diagram.getId(), snapshotA.id(), OWNER));
-
-        List<DiagramVersion> backups = results.stream().map(RestoreResult::backup)
-                .sorted((a, b) -> Integer.compare(a.versionNumber(), b.versionNumber()))
-                .toList();
-        // Lần khôi phục đầu tiên sao lưu B; các lần sau sao lưu A (trạng thái lần trước để lại)
-        assertThat(backups.get(0).data().json()).contains("\"B\"");
-        assertThat(backups.subList(1, backups.size())).allSatisfy(b -> assertThat(b.data().json()).contains("\"A\""));
-        assertThat(backups).extracting(DiagramVersion::versionNumber)
-                .isEqualTo(IntStream.rangeClosed(2, 11).boxed().toList());
-
-        Diagram restored = diagramRepository.findById(diagram.getId()).orElseThrow();
-        assertThat(restored.getVersion()).isEqualTo(versionBefore + 10);
-        assertThat(restored.getData().json()).contains("\"A\"");
+    @Test
+    void sequentialRestoresUseFreshVersionsAndBackUpPreviousState() throws Exception {
+        Diagram diagram = newDiagram(DATA_A);
+        var target = versionService.createVersion(diagram.getId(), "target", null, OWNER);
+        diagram.setData(DATA_B);
+        int before = diagramRepository.save(diagram).getVersion();
+        for (int i = 0; i < 3; i++) {
+            int current = diagramRepository.findById(diagram.getId()).orElseThrow().getVersion();
+            var result = versionService.restore(diagram.getId(), target.id(), current, OWNER);
+            assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(result.backup().data().json()))
+                    .isEqualTo(new com.fasterxml.jackson.databind.ObjectMapper().readTree((i == 0 ? DATA_B : DATA_A).json()));
+        }
+        assertThat(diagramRepository.findById(diagram.getId()).orElseThrow().getVersion()).isEqualTo(before + 3);
+        assertThat(versionService.listVersions(diagram.getId(), OWNER, 0, 100).totalElements()).isEqualTo(4);
     }
 
     @Test
@@ -99,15 +118,24 @@ class DiagramVersionConcurrencyTest {
         int before = diagramRepository.save(diagram).getVersion();
         List<Integer> numbers = runConcurrently(20, i -> () -> i % 2 == 0
                 ? versionService.createVersion(diagram.getId(), "mixed " + i, null, OWNER).versionNumber()
-                : versionService.restore(diagram.getId(), target.id(), OWNER).backup().versionNumber());
-        assertThat(numbers.stream().sorted().toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(2, 21).boxed().toList());
+                : restoreOrConflict(diagram.getId(), target.id()));
+        var accepted = numbers.stream().filter(n -> n > 0).sorted().toList();
+        assertThat(accepted).containsExactlyElementsOf(IntStream.rangeClosed(2, accepted.size() + 1).boxed().toList());
         var history = versionService.listVersions(diagram.getId(), OWNER, 0, 100);
-        assertThat(history.totalElements()).isEqualTo(21);
+        assertThat(history.totalElements()).isEqualTo(accepted.size() + 1);
         Diagram after = diagramRepository.findById(diagram.getId()).orElseThrow();
-        assertThat(after.getVersion()).isEqualTo(before + 10);
+        assertThat(after.getVersion()).isEqualTo(before + accepted.size() - 10);
         assertThat(after.getData().json()).contains("\"A\"");
         assertThat(versionService.getVersion(diagram.getId(), target.id(), OWNER)).isEqualTo(storedTarget);
+    }
+
+    private int restoreOrConflict(UUID diagramId, UUID targetId) {
+        int expected = diagramRepository.findById(diagramId).orElseThrow().getVersion();
+        try {
+            return versionService.restore(diagramId, targetId, expected, OWNER).backup().versionNumber();
+        } catch (com.diagramio.domain.exception.OptimisticLockConflictException conflict) {
+            return 0;
+        }
     }
 
     private Diagram newDiagram(DiagramData data) {
@@ -125,7 +153,7 @@ class DiagramVersionConcurrencyTest {
             for (int i = 0; i < n; i++) {
                 Callable<T> work = task.apply(i);
                 futures.add(pool.submit(() -> {
-                    start.await();
+                    if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("start gate timed out");
                     return work.call();
                 }));
             }
