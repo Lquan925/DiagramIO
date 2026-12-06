@@ -174,8 +174,9 @@ paths:
       - Auth
   /api/v1/diagrams:
     get:
-      description: "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đ\
-        a 100)."
+      description: "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size tối đ\
+        a 100. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor\
+        \ hay cursor để bỏ qua chi phí đếm tổng."
       operationId: getMyDiagrams
       parameters:
       - description: Tìm theo tên (không phân biệt hoa thường)
@@ -190,13 +191,13 @@ paths:
         required: false
         schema:
           type: string
-      - in: query
+      - description: Chỉ số trang từ 0 ở chế độ offset
+        in: query
         name: page
         required: false
         schema:
           type: integer
           format: int32
-          default: 0
       - in: query
         name: size
         required: false
@@ -204,12 +205,25 @@ paths:
           type: integer
           format: int32
           default: 20
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
+          \ trang đầu chế độ cursor"
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
+        in: query
+        name: pagination
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/PageResponseDiagramSummaryResponse"
+                $ref: "#/components/schemas/DiagramPageResponse"
           description: Một trang danh sách sơ đồ (không kèm data)
         "400":
           content:
@@ -264,16 +278,17 @@ paths:
       - Diagrams
   /api/v1/diagrams/public:
     get:
-      description: Không cần đăng nhập.
+      description: "Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset\
+        \ cursor qua pagination=cursor hay cursor."
       operationId: getPublicDiagrams
       parameters:
-      - in: query
+      - description: Chỉ số trang từ 0 ở chế độ offset
+        in: query
         name: page
         required: false
         schema:
           type: integer
           format: int32
-          default: 0
       - in: query
         name: size
         required: false
@@ -281,12 +296,25 @@ paths:
           type: integer
           format: int32
           default: 20
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
+          \ trang đầu chế độ cursor"
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
+        in: query
+        name: pagination
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/PageResponseDiagramSummaryResponse"
+                $ref: "#/components/schemas/DiagramPageResponse"
           description: Một trang danh sách sơ đồ công khai (không kèm data)
         "400":
           content:
@@ -938,6 +966,11 @@ paths:
       - Users
   /api/v1/users/me/password:
     patch:
+      description: Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên mọi
+        phiên đăng nhập trong cùng một transaction. Refresh token cũ trả 401 khi làm mới;
+        đăng nhập bằng mật khẩu mới để nhận token mới. Access token đã cấp vẫn có hiệu
+        lực đến khi hết hạn. Mật khẩu cũ sai hoặc dữ liệu không hợp lệ không làm thay đổi
+        mật khẩu hay thu hồi token.
       operationId: changePassword
       requestBody:
         content:
@@ -947,7 +980,7 @@ paths:
         required: true
       responses:
         "204":
-          description: Đã đổi mật khẩu
+          description: Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản
         "400":
           content:
             '*/*':
@@ -1023,6 +1056,35 @@ components:
           description: "Version sơ đồ client đang thấy (không bắt buộc). Lệch với\
             \ hiện tại thì 409, tránh chụp nhầm nội dung người khác vừa sửa"
           example: 6
+    DiagramPageResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiagramSummaryResponse"
+        hasNext:
+          type: boolean
+          description: Còn trang tiếp theo hay không ở chế độ cursor
+        nextCursor:
+          type: string
+          description: "Con trỏ cho trang tiếp theo, bỏ qua ở trang cuối ở chế độ\
+            \ cursor"
+        page:
+          type: integer
+          format: int32
+          description: Chỉ số trang hiện tại ở chế độ offset
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+          description: Tổng số phần tử ở chế độ offset
+        totalPages:
+          type: integer
+          format: int32
+          description: Tổng số trang ở chế độ offset
     DiagramResponse:
       type: object
       properties:

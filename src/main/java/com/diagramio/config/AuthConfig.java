@@ -37,7 +37,9 @@ public class AuthConfig {
     }
 
     @Bean
-    public UserService userService(UserRepository userRepository, PasswordHasher passwordHasher) {
-        return new UserService(userRepository, passwordHasher);
+    public UserService userService(UserRepository userRepository, PasswordHasher passwordHasher,
+                                   RefreshTokenRepository refreshTokenRepository,
+                                   TransactionRunner transactionRunner, Clock clock) {
+        return new UserService(userRepository, passwordHasher, refreshTokenRepository, transactionRunner, clock);
     }
 }

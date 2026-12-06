@@ -7,6 +7,9 @@ public interface RefreshTokenRepository {
 
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    /** Chỉ lấy ID để khóa user trước token, tránh giữ entity token cũ trong persistence context. */
+    Optional<java.util.UUID> findUserIdByTokenHash(String tokenHash);
+
     /** Đọc refresh token kèm khóa dòng (SELECT ... FOR UPDATE) để đồng bộ các request làm mới đồng thời. */
     Optional<RefreshToken> findByTokenHashWithLock(String tokenHash);
 
@@ -14,6 +17,9 @@ public interface RefreshTokenRepository {
 
     /** Thu hồi toàn bộ các token còn hoạt động trong cùng một chuỗi token (token family). */
     void revokeFamily(java.util.UUID familyId, java.time.Instant now);
+
+    /** Thu hồi mọi phiên của tài khoản; giữ lại các token đã thu hồi để phát hiện tái sử dụng. */
+    void revokeByUserId(java.util.UUID userId, java.time.Instant now);
 
     /**
      * Xóa các token hết hạn và đủ điều kiện theo chính sách lưu giữ theo lô nhỏ (batch).

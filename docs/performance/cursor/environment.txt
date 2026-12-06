@@ -1,0 +1,21 @@
+Measured at UTC: 2026-12-04T18:55:30.962007Z
+OS: Mac OS X 27.2.1 aarch64
+Java: 17.0.16; JVM visible processors: 8
+Rows: 100000; heavy owner (owner1): 20%; public: 10%; payload: 8192 ASCII chars/node; 5-row timestamp ties; page size: 20
+Warmup: 10 runs per (phase, scenario); samples: 30; single sequential JDBC connection; warm buffer cache; PreparedStatement execution.
+Phases:
+  offset_with_count = production CTE (WITH filtered ... SELECT count(*) ... LIMIT 20 OFFSET :offset)
+  offset_no_count   = metadata SELECT ... ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET :offset (no count)
+  cursor_has_next   = production keyset (updated_at, id) < (:u, :id) LIMIT 21 (no count, no OFFSET)
+  count_only        = standalone SELECT count(*) FROM diagrams WHERE <predicate>
+SHA-256 scripts/performance/CursorPaginationBenchmark.java: ca2b66ec3e9a180a70fb571162e1e02ace664542a1e4c9fb2fdd4795f25d627b
+SHA-256 src/main/java/com/diagramio/infrastructure/diagram/DiagramRepositoryAdapter.java: 1ca0365546fe4a592c2a0d7336decd47ff4bb6ee2c9d862d4cc20897622a0900
+SHA-256 src/main/resources/db/migration/V6__optimize_diagram_listing.sql: 2bd6183a3620b5d59a054116ed4edaf3a50e2fc20aa708e88e30887edb89123a
+PostgreSQL: PostgreSQL 15.20 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+shared_buffers: 128MB
+work_mem: 4MB
+effective_cache_size: 4GB
+max_parallel_workers_per_gather: 2
+jit: on
+Seed seconds: 44.8784125
+Diagrams relation bytes (with V6 indexes): 911269888

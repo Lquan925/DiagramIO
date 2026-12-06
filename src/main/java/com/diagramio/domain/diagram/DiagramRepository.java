@@ -13,5 +13,12 @@ public interface DiagramRepository {
 
     DiagramPage findPublicDiagrams(int page, int size);
 
+    /** Phân trang theo con trỏ cho danh sách sơ đồ cá nhân, bỏ qua câu lệnh count(*). */
+    DiagramCursorPage findByOwnerIdCursor(UUID ownerId, DiagramType diagramType, String title,
+        DiagramCursor cursor, int size);
+
+    /** Phân trang theo con trỏ cho danh sách sơ đồ công khai, bỏ qua câu lệnh count(*). */
+    DiagramCursorPage findPublicDiagramsCursor(DiagramCursor cursor, int size);
+
     void deleteById(UUID id);
 }

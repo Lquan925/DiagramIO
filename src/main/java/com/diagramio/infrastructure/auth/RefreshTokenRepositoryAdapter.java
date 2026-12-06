@@ -23,6 +23,11 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
     }
 
     @Override
+    public Optional<UUID> findUserIdByTokenHash(String tokenHash) {
+        return jpaRepository.findUserIdByTokenHash(tokenHash);
+    }
+
+    @Override
     public Optional<RefreshToken> findByTokenHashWithLock(String tokenHash) {
         return jpaRepository.findByTokenHashWithLock(tokenHash).map(RefreshTokenEntity::toDomain);
     }
@@ -35,6 +40,11 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
     @Override
     public void revokeFamily(UUID familyId, Instant now) {
         jpaRepository.revokeFamily(familyId, now);
+    }
+
+    @Override
+    public void revokeByUserId(UUID userId, Instant now) {
+        jpaRepository.revokeByUserId(userId, now);
     }
 
     @Override
