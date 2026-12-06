@@ -78,7 +78,7 @@ Mọi endpoint có tiền tố `/api/v1`. Đặc tả đầy đủ (request, res
 |             | POST   | `/auth/refresh-token`                          | Đổi refresh token lấy cặp token mới                         | Công khai                                |
 |             | POST   | `/auth/logout`                                 | Thu hồi refresh token                                           | Đăng nhập                              |
 |             | GET    | `/users/me`                                    | Thông tin cá nhân                                             | Đăng nhập                              |
-|             | PATCH  | `/users/me/password`                           | Đổi mật khẩu, cần mật khẩu cũ                            | Đăng nhập                              |
+|             | PATCH  | `/users/me/password`                           | Đổi mật khẩu và thu hồi toàn bộ refresh token, cần mật khẩu cũ | Đăng nhập                              |
 | Sơ đồ    | GET    | `/diagrams`                                    | Sơ đồ của tôi: lọc theo loại, tìm theo tên, phân trang | Đăng nhập                              |
 |             | POST   | `/diagrams`                                    | Tạo sơ đồ mới                                               | Đăng nhập                              |
 |             | GET    | `/diagrams/public`                             | Danh sách sơ đồ công khai                                   | Công khai                                |
@@ -105,6 +105,22 @@ Các quy tắc nghiệp vụ chính:
 - Khi cập nhật, client gửi `version` đang thấy. Lệch với CSDL thì trả 409 và dữ liệu giữ nguyên; khớp thì `version` tăng thêm 1. Trường `data` phải là object có mảng `nodes` và `edges`, tối đa 2 MB. Chỉ chủ được đổi `isPublic`.
 - Phiên bản đã lưu không sửa được. Khi khôi phục, hệ thống tự lưu một phiên bản sao lưu trạng thái hiện tại rồi mới chép dữ liệu cũ vào, cả hai bước trong một transaction.
 - Chỉ chủ quản lý được link chia sẻ. Link `view` cho xem sơ đồ và lịch sử; link `edit` cho sửa thêm sơ đồ, lưu và khôi phục phiên bản. Link bị thu hồi thì mất hiệu lực ngay, mở lại nhận 404.
+
+### Thu hồi refresh token khi đổi mật khẩu
+
+`PATCH /api/v1/users/me/password` vẫn nhận `currentPassword`, `newPassword` và trả `204` khi thành công. Trong cùng một transaction, hệ thống lưu password hash mới và đánh dấu thu hồi mọi refresh token còn hoạt động của tài khoản, trên tất cả phiên đăng nhập và token family. Refresh token cũ, bao gồm token mới nhất sau rotation, trả `401` khi gọi `/api/v1/auth/refresh-token`. Người dùng có thể đăng nhập bằng mật khẩu mới để nhận cặp token mới; refresh token của tài khoản khác không bị ảnh hưởng.
+
+Nếu mật khẩu cũ sai hoặc request không hợp lệ, mật khẩu và refresh token được giữ nguyên. Nếu lưu mật khẩu hoặc thu hồi token gặp lỗi, transaction rollback cả hai thay đổi. Access JWT đã cấp vẫn có hiệu lực đến khi hết hạn; đổi mật khẩu không vô hiệu hóa ngay access token đang có.
+
+Đăng nhập, refresh và đổi mật khẩu đồng bộ bằng khóa dòng người dùng; refresh lấy khóa người dùng trước khóa token. Nhờ đó, token được cấp bởi thao tác chạy trước lần đổi mật khẩu sẽ bị thu hồi, còn thao tác chạy sau phải dùng trạng thái xác thực mới. Không cần migration mới: bảng `refresh_tokens` đã có cột `revoked`, `revoked_at` và index `idx_refresh_tokens_user` trên `user_id`.
+
+Kiểm thử riêng tính năng (JDK 21, Docker đang chạy để thực thi cả PostgreSQL integration và E2E):
+
+```shell
+./mvnw "-Dtest=UserServiceTest,AuthServiceTest,UserControllerTest,AuthControllerTest,PasswordChangeIntegrationTest,UserE2eTest,ArchitectureTest" test
+```
+
+`PasswordChangeIntegrationTest` kiểm tra thu hồi nhiều phiên, giữ nguyên token người khác, rollback khi lỗi, API thành công/thất bại và tranh chấp với login/refresh. Có thể cấp PostgreSQL riêng cho test này qua `-Ddiagramio.test.jdbc-url`, `-Ddiagramio.test.jdbc-username`, `-Ddiagramio.test.jdbc-password`; test dùng schema ngẫu nhiên rồi xóa schema đó khi kết thúc. Bộ E2E vẫn cần Docker.
 
 Mọi lỗi trả cùng một khung JSON:
 

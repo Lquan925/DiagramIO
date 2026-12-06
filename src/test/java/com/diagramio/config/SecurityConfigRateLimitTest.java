@@ -27,7 +27,7 @@ class SecurityConfigRateLimitTest {
         when(store.tryAcquire("k2")).thenReturn(RateLimitDecision.deny(22));
 
         RateLimiter limiter = config.rateLimiter(
-                providerOf(store), providerOf(mock(JdbcTemplate.class)), "postgres", 10, 60);
+                providerOf(store), providerOf(mock(JdbcTemplate.class)), "postgres", 10, 60, 10_000L);
 
         assertThat(limiter.tryAcquire("k1")).isEqualTo(RateLimitResult.allow());
         assertThat(limiter.tryAcquire("k2")).isEqualTo(RateLimitResult.deny(22));
@@ -40,25 +40,30 @@ class SecurityConfigRateLimitTest {
         RateLimitStore store = mock(RateLimitStore.class);
 
         RateLimiter limiter = config.rateLimiter(
-                providerOf(store), providerOf(mock(JdbcTemplate.class)), "memory", 1, 60);
+                providerOf(store), providerOf(mock(JdbcTemplate.class)), "memory", 1, 60, 2L);
 
         assertThat(limiter).isInstanceOf(InMemoryRateLimiter.class);
         assertThat(limiter.tryAcquire("k1").allowed()).isTrue();
         assertThat(limiter.tryAcquire("k1").allowed()).isFalse();
+        assertThat(limiter.tryAcquire("k2").allowed()).isTrue();
+        assertThat(limiter.tryAcquire("k3").allowed()).isTrue();
+        InMemoryRateLimiter inMemory = (InMemoryRateLimiter) limiter;
+        inMemory.cleanUp();
+        assertThat(inMemory.estimatedSize()).isLessThanOrEqualTo(2L);
         verifyNoInteractions(store);
     }
 
     @Test
     void failsFastWhenPostgresModeHasJdbcTemplateWithoutRateLimitStore() {
         assertThatThrownBy(() -> config.rateLimiter(
-                providerOf(null), providerOf(mock(JdbcTemplate.class)), "postgres", 10, 60))
+                providerOf(null), providerOf(mock(JdbcTemplate.class)), "postgres", 10, 60, 10_000L))
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void fallsBackToInMemoryWhenBothStoreAndJdbcTemplateAreAbsent() {
         RateLimiter limiter = config.rateLimiter(
-                providerOf(null), providerOf(null), "postgres", 10, 60);
+                providerOf(null), providerOf(null), "postgres", 10, 60, 10_000L);
 
         assertThat(limiter).isInstanceOf(InMemoryRateLimiter.class);
     }
@@ -66,7 +71,7 @@ class SecurityConfigRateLimitTest {
     @Test
     void rejectsUnsupportedStoreMode() {
         assertThatThrownBy(() -> config.rateLimiter(
-                providerOf(null), providerOf(null), "redis", 10, 60))
+                providerOf(null), providerOf(null), "redis", 10, 60, 10_000L))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

@@ -64,10 +64,11 @@ public class SecurityConfig {
             ObjectProvider<JdbcTemplate> jdbcTemplateProvider,
             @Value("${rate-limit.auth.store:postgres}") String storeMode,
             @Value("${rate-limit.auth.max-requests:10}") int maxRequests,
-            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds) {
+            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds,
+            @Value("${rate-limit.auth.max-keys:10000}") long maxKeys) {
         String normalizedMode = storeMode == null ? "postgres" : storeMode.trim();
         if ("memory".equalsIgnoreCase(normalizedMode)) {
-            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds));
+            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys);
         }
         if ("postgres".equalsIgnoreCase(normalizedMode)) {
             RateLimitStore sharedStore = rateLimitStoreProvider.getIfAvailable();
@@ -83,7 +84,7 @@ public class SecurityConfig {
                 throw new IllegalStateException("RateLimitStore bean is required when rate-limit.auth.store=postgres");
             }
             // Fallback cho WebMvcTest không khởi tạo DataSource hay JdbcTemplate
-            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds));
+            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys);
         }
         throw new IllegalArgumentException("Unsupported rate-limit.auth.store: " + storeMode);
     }
