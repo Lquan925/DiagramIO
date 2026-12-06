@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Nghiệp vụ xác thực: đăng ký, đăng nhập, refresh (rotation), phát hiện tái sử dụng, đăng xuất. */
@@ -91,7 +92,7 @@ public class AuthService {
      * phát hiện hành vi tái sử dụng token (Token Reuse Attack) -> thu hồi toàn bộ chuỗi token (familyId).
      */
     public AuthTokens refresh(String rawRefreshToken) {
-        AuthTokens result = transactionRunner.inTransaction(() -> {
+        Optional<AuthTokens> tokens = transactionRunner.inTransaction(() -> {
             String tokenHash = hash(rawRefreshToken);
             UUID userId = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
                     .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
@@ -106,11 +107,11 @@ public class AuthService {
                 // Token đã bị thu hồi trước đó.
                 // Nếu vượt quá khoảng thời gian ân hạn (leeway) cho phép request đồng thời,
                 // đây là hành vi tái sử dụng trái phép (Token Reuse Attack) -> thu hồi toàn bộ chuỗi token.
-                // Trả null để transaction commit lệnh revokeFamily trước khi ném 401 ra ngoài.
+                // Không ném exception bên trong transaction để tránh rollback thao tác revokeFamily.
                 if (isBeyondLeeway(current, now)) {
                     refreshTokenRepository.revokeFamily(current.familyId(), now);
                 }
-                return null;
+                return Optional.empty();
             }
 
             if (!current.isUsable(now)) {
@@ -118,12 +119,9 @@ public class AuthService {
             }
 
             refreshTokenRepository.save(current.revoke(now));
-            return issueTokens(user, current.familyId());
+            return Optional.of(issueTokens(user, current.familyId()));
         });
-        if (result == null) {
-            throw new UnauthorizedException("Invalid or expired refresh token");
-        }
-        return result;
+        return tokens.orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
     }
 
     /**

@@ -18,6 +18,8 @@ import com.diagramio.config.SecurityConfig;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCursor;
+import com.diagramio.domain.diagram.DiagramCursorPage;
 import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramService;
@@ -300,6 +302,87 @@ class DiagramControllerTest {
                                 """))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
+    void ownerCursorPageReturnsHasNextAndEncodedNextCursorWithoutTotals() throws Exception {
+        DiagramSummary item = summary(false);
+        DiagramCursor next = DiagramCursor.from(item);
+        when(diagramService.getDiagramsByOwnerCursor(USER_ID, DiagramType.ERD, "Orders", null, 1))
+                .thenReturn(new DiagramCursorPage(List.of(item), true, next));
+
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("diagramType", "ERD")
+                        .param("title", "Orders")
+                        .param("pagination", "cursor")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(DIAGRAM_ID.toString()))
+                .andExpect(jsonPath("$.content[0].data").doesNotExist())
+                .andExpect(jsonPath("$.size").value(1))
+                .andExpect(jsonPath("$.hasNext").value(true))
+                .andExpect(jsonPath("$.nextCursor").value(next.encode()))
+                .andExpect(jsonPath("$.page").doesNotExist())
+                .andExpect(jsonPath("$.totalElements").doesNotExist())
+                .andExpect(jsonPath("$.totalPages").doesNotExist());
+    }
+
+    @Test
+    void ownerCursorLastPageOmitsNextCursorAndUsesPassedCursor() throws Exception {
+        DiagramCursor incoming = new DiagramCursor(Instant.parse("2026-01-03T00:00:00Z"), DIAGRAM_ID);
+        when(diagramService.getDiagramsByOwnerCursor(USER_ID, null, null, incoming, 20))
+                .thenReturn(new DiagramCursorPage(List.of(summary(false)), false, null));
+
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("cursor", incoming.encode()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    void publicCursorPageIsAnonymousAndSupportsCursorParam() throws Exception {
+        DiagramSummary item = summary(true);
+        DiagramCursor next = DiagramCursor.from(item);
+        when(diagramService.getPublicDiagramsCursor(null, 5))
+                .thenReturn(new DiagramCursorPage(List.of(item), true, next));
+
+        mockMvc.perform(get("/api/v1/diagrams/public")
+                        .param("cursor", "")
+                        .param("size", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].isPublic").value(true))
+                .andExpect(jsonPath("$.hasNext").value(true))
+                .andExpect(jsonPath("$.nextCursor").value(next.encode()))
+                .andExpect(jsonPath("$.totalElements").doesNotExist());
+    }
+
+    @Test
+    void cursorValidationAndConflictingParamsReturn400() throws Exception {
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("cursor", "bad-cursor!!!"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/v1/diagrams").with(user(USER_ID.toString()))
+                        .param("page", "0")
+                        .param("pagination", "cursor"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/v1/diagrams/public")
+                        .param("pagination", "invalid-mode"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/v1/diagrams/public")
+                        .param("pagination", "offset")
+                        .param("cursor", ""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
     }
 
     private DiagramSummary summary(boolean isPublic) {

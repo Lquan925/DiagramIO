@@ -10,6 +10,7 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những 
 6. [Khôi phục phiên bản](#6-khôi-phục-phiên-bản)
 7. [Vòng đời link chia sẻ](#7-vòng-đời-link-chia-sẻ)
 8. [Cấu hình môi trường, bảo mật và CORS](#8-cấu-hình-môi-trường-bảo-mật-và-cors)
+9. [Phân trang danh sách sơ đồ: Offset và Keyset Cursor](#9-phân-trang-danh-sách-sơ-đồ-offset-và-keyset-cursor)
 
 Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc kết thúc thành công, hình chữ nhật màu xanh dương là bước xử lý, hình thoi màu vàng là điều kiện và ô bo tròn màu đỏ là kết thúc bằng lỗi. Các đường dẫn trong tài liệu viết gọn, bỏ tiền tố `/api/v1`. Khi có lỗi, API trả về JSON gồm `timestamp`, `status`, `error`, `message`, `path` và dữ liệu không bị thay đổi. Các sơ đồ là file `.drawio.svg` trong thư mục [diagrams](diagrams), mở bằng draw.io (bản web, desktop hoặc extension của VS Code) là sửa được.
 
@@ -139,4 +140,25 @@ Hệ thống tách biệt cấu hình giữa môi trường phát triển/demo (
 - **Xử lý tài khoản mẫu (`uet@gmail.com`):**
   - Mặc định ở môi trường dev: Tài khoản mẫu được giữ nguyên (`sample-account.action: keep`) phục vụ kiểm thử và demo.
   - Khi triển khai production: Cơ chế `SampleAccountSecurityManager` tự động kích hoạt chế độ vô hiệu hóa (`disable`), cập nhật `password_hash` thành chuỗi không thể giải mã (`DISABLED_<uuid>`), ngăn chặn hoàn toàn việc đăng nhập bằng mật khẩu mặc định mà vẫn bảo toàn toàn vẹn dữ liệu cho các sơ đồ liên kết. Có thể cấu hình `sample-account.action: delete` nếu muốn xóa hẳn tài khoản mẫu.
+
+### 8.3. Giới hạn tần suất xác thực nhiều instance
+- Chế độ mặc định dùng `rate-limit.auth.store=postgres` với bảng `auth_rate_limits` từ migration V7 để toàn bộ instance dùng chung bộ đếm theo khóa `clientIp:endpoint`.
+- Các endpoint `POST /auth/login`, `POST /auth/register` và `POST /auth/refresh-token` cập nhật bộ đếm nguyên tử bằng một câu `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`; vượt ngưỡng `rate-limit.auth.max-requests` trong `rate-limit.auth.window-seconds` sẽ trả về HTTP 429 kèm header `Retry-After`.
+- Khi chạy slice test không khởi tạo CSDL hoặc cấu hình `rate-limit.auth.store=memory`, hệ thống chuyển sang `InMemoryRateLimiter`.
+- `RateLimitCleanupTask` chạy định kỳ theo `cleanup.rate-limits.cron` để xóa bản ghi hết hạn theo từng lô nhỏ giới hạn bởi `batch-size` và `max-batches`.
+
+## 9. Phân trang danh sách sơ đồ: Offset và Keyset Cursor
+
+Endpoint: `GET /diagrams` cho sơ đồ cá nhân và `GET /diagrams/public` cho sơ đồ công khai.
+
+Cả hai endpoint hỗ trợ hai chế độ phân trang trên cùng đường dẫn để tương thích client cũ và tối ưu cho trang sâu:
+
+- **Thứ tự sắp xếp:** Luôn sắp theo `updated_at DESC, id DESC` để tránh nhảy hoặc trùng bản ghi khi có sơ đồ cùng thời điểm cập nhật; PostgreSQL mặc định đặt giá trị `NULL` trước ở thứ tự giảm dần.
+- **Chế độ Offset:** Áp dụng khi truyền `page` hoặc không truyền `cursor` và `pagination`. API trả về `page`, `size`, `totalElements`, `totalPages` từ một câu SQL CTE chỉ đọc metadata, không đọc cột `data`.
+- **Chế độ Keyset Cursor:** Áp dụng khi truyền `pagination=cursor` cho trang đầu hoặc `cursor=<nextCursor>` cho trang tiếp theo.
+  - Truy vấn lọc trực tiếp theo khóa `(updated_at, id) < (:cursorUpdatedAt, :cursorId)` kết hợp nhánh `updated_at IS NULL` và `LIMIT size + 1`.
+  - Không chạy `SELECT count(*)` và không dùng `OFFSET` để tránh quét toàn bộ tập dữ liệu và tránh chi phí bỏ qua dòng ở trang sâu.
+  - Response trả về `content`, `size`, `hasNext` dựa trên phần tử thứ `size + 1`, và `nextCursor` mã hóa Base64URL từ bản ghi cuối trang khi `hasNext = true`.
+- **Kiểm tra hợp lệ - 400 Bad Request:** Từ chối khi `cursor` sai định dạng, `pagination` khác `offset` hoặc `cursor`, hoặc gửi đồng thời `page` với `cursor` hay `pagination=cursor`.
+
 

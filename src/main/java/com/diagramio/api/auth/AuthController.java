@@ -45,6 +45,8 @@ public class AuthController {
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "409", description = "Email hoặc username đã tồn tại",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "429", description = "Quá số lượng yêu cầu cho phép (Rate limit)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public UserResponse register(@Valid @RequestBody RegisterRequest request) {
         return UserResponse.from(authService.register(request.username(), request.email(), request.password()));
     }
@@ -57,6 +59,8 @@ public class AuthController {
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "401", description = "Sai email hoặc mật khẩu",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "429", description = "Quá số lượng yêu cầu cho phép (Rate limit)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         return TokenResponse.from(authService.login(request.email(), request.password()));
     }
@@ -68,6 +72,8 @@ public class AuthController {
     @ApiResponse(responseCode = "400", description = "Thiếu refresh token",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "401", description = "Refresh token sai, hết hạn hoặc đã dùng",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "429", description = "Quá số lượng yêu cầu cho phép (Rate limit)",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public TokenResponse refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         return TokenResponse.from(authService.refresh(request.refreshToken()));

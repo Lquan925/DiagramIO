@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -228,6 +230,45 @@ class DiagramE2eTest extends E2eTestBase {
         assertError(get(API + "/diagrams").send(), 401);
     }
 
+    @Test
+    void listMyDiagramsCursorPaginationWalksAllPagesWithFiltersAndRejectsInvalidInput() {
+        Actor a = registerAndLogin();
+        String d1 = createDiagram(a, "ERD", "Cursor Target 1").path("id").asText();
+        String d2 = createDiagram(a, "ERD", "Cursor Target 2").path("id").asText();
+        String d3 = createDiagram(a, "ERD", "Cursor Target 3").path("id").asText();
+        String ignoredType = createDiagram(a, "UML", "Cursor Target UML").path("id").asText();
+
+        Res p1 = get(API + "/diagrams?pagination=cursor&diagramType=ERD&title=Cursor%20Target&size=2")
+                .bearer(a.accessToken()).send();
+        assertStatus(p1, 200);
+        JsonNode j1 = p1.json();
+        assertThat(j1.path("content").size()).isEqualTo(2);
+        assertThat(j1.path("size").asInt()).isEqualTo(2);
+        assertThat(j1.path("hasNext").asBoolean()).isTrue();
+        assertThat(j1.path("nextCursor").asText()).isNotBlank();
+        assertThat(j1.has("totalElements")).isFalse();
+        assertThat(j1.has("totalPages")).isFalse();
+        assertThat(j1.has("page")).isFalse();
+
+        String nextCursor = j1.path("nextCursor").asText();
+        Res p2 = get(API + "/diagrams?cursor=" + nextCursor + "&diagramType=ERD&title=Cursor%20Target&size=2")
+                .bearer(a.accessToken()).send();
+        assertStatus(p2, 200);
+        JsonNode j2 = p2.json();
+        assertThat(j2.path("content").size()).isEqualTo(1);
+        assertThat(j2.path("hasNext").asBoolean()).isFalse();
+        assertThat(j2.has("nextCursor")).isFalse();
+
+        List<String> collectedIds = new ArrayList<>();
+        j1.path("content").forEach(n -> collectedIds.add(n.path("id").asText()));
+        j2.path("content").forEach(n -> collectedIds.add(n.path("id").asText()));
+        assertThat(collectedIds).containsExactlyInAnyOrder(d1, d2, d3);
+        assertThat(collectedIds).doesNotContain(ignoredType);
+
+        assertError(get(API + "/diagrams?cursor=invalid-token!!!").bearer(a.accessToken()).send(), 400);
+        assertError(get(API + "/diagrams?page=0&pagination=cursor").bearer(a.accessToken()).send(), 400);
+    }
+
     // SPEC-AMBIGUOUS: spec says "list diagrams I own or that are shared with me", but shares are anonymous
     // links not bound to a user, so there is no "shared with me" relation to test. Only ownership is asserted.
 
@@ -263,6 +304,44 @@ class DiagramE2eTest extends E2eTestBase {
     @Test
     void listPublicDiagramsSizeOver100Returns400() {
         assertError(get(API + "/diagrams/public?size=101").send(), 400);
+    }
+
+    @Test
+    void listPublicDiagramsCursorPaginationWalksPublicOnlyAnonymously() {
+        Actor a = registerAndLogin();
+        String pub1 = createDiagramId(a);
+        String pub2 = createDiagramId(a);
+        String pub3 = createDiagramId(a);
+        String priv = createDiagramId(a);
+        setPublic(a, pub1, true);
+        setPublic(a, pub2, true);
+        setPublic(a, pub3, true);
+
+        Set<String> seenIds = new HashSet<>();
+        String cursor = "";
+        int guard = 0;
+        while (guard++ < 100) {
+            String path = cursor.isEmpty()
+                    ? API + "/diagrams/public?pagination=cursor&size=2"
+                    : API + "/diagrams/public?cursor=" + cursor + "&size=2";
+            Res res = get(path).send();
+            assertStatus(res, 200);
+            JsonNode j = res.json();
+            assertThat(j.has("totalElements")).isFalse();
+            j.path("content").forEach(n -> {
+                assertThat(n.path("isPublic").asBoolean()).isTrue();
+                assertThat(n.has("data")).isFalse();
+                assertThat(seenIds.add(n.path("id").asText())).isTrue();
+            });
+            if (!j.path("hasNext").asBoolean()) {
+                assertThat(j.has("nextCursor")).isFalse();
+                break;
+            }
+            cursor = j.path("nextCursor").asText();
+            assertThat(cursor).isNotBlank();
+        }
+        assertThat(seenIds).contains(pub1, pub2, pub3);
+        assertThat(seenIds).doesNotContain(priv);
     }
 
     // ------------------------------------------------------------------ GET /diagrams/{id}

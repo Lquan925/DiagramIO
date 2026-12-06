@@ -49,7 +49,10 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 /** PostgreSQL integration, with an isolated schema and an optional external JDBC server. */
-@SpringBootTest(properties = "rate-limit.auth.max-requests=10000")
+@SpringBootTest(properties = {
+        "rate-limit.auth.store=memory",
+        "rate-limit.auth.max-requests=10000"
+})
 @AutoConfigureMockMvc
 @EnabledIf("databaseAvailable")
 class PasswordChangeIntegrationTest {
