@@ -24,7 +24,7 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
     Optional<RefreshTokenEntity> findByTokenHashWithLock(@Param("tokenHash") String tokenHash);
 
     /** Thu hồi tất cả các token còn hoạt động trong chuỗi token (familyId). */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update RefreshTokenEntity r set r.revoked = true, r.revokedAt = :now where r.familyId = :familyId and r.revoked = false")
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
 

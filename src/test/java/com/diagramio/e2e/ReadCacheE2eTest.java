@@ -168,9 +168,15 @@ class ReadCacheE2eTest extends E2eTestBase {
         Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
                 .share(editToken).send();
         assertStatus(restored, 200);
-        assertThat(restored.json().path("diagram").path("data")).isEqualTo(dataWith("v1"));
-        assertThat(restored.json().path("backupVersion").path("data")).isEqualTo(dataWith("v2"));
-        int restoredVersion = restored.json().path("diagram").path("version").asInt();
+        JsonNode restoredBody = restored.json();
+        assertThat(restoredBody.path("diagramId").asText()).isEqualTo(id);
+        assertThat(restoredBody.path("data")).isEqualTo(dataWith("v1"));
+        String backupVersionId = restoredBody.path("backupVersion").path("id").asText();
+        assertThat(backupVersionId).isNotBlank();
+        Res backupSnapshot = get(API + "/diagrams/" + id + "/versions/" + backupVersionId).as(owner).send();
+        assertStatus(backupSnapshot, 200);
+        assertThat(backupSnapshot.json().path("data")).isEqualTo(dataWith("v2"));
+        int restoredVersion = restoredBody.path("version").asInt();
         assertThat(restoredVersion).isGreaterThan(versionBeforeRestore);
 
         for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {

@@ -91,7 +91,7 @@ public class AuthService {
      * phát hiện hành vi tái sử dụng token (Token Reuse Attack) -> thu hồi toàn bộ chuỗi token (familyId).
      */
     public AuthTokens refresh(String rawRefreshToken) {
-        return transactionRunner.inTransaction(() -> {
+        AuthTokens result = transactionRunner.inTransaction(() -> {
             String tokenHash = hash(rawRefreshToken);
             UUID userId = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
                     .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
@@ -106,10 +106,11 @@ public class AuthService {
                 // Token đã bị thu hồi trước đó.
                 // Nếu vượt quá khoảng thời gian ân hạn (leeway) cho phép request đồng thời,
                 // đây là hành vi tái sử dụng trái phép (Token Reuse Attack) -> thu hồi toàn bộ chuỗi token.
+                // Trả null để transaction commit lệnh revokeFamily trước khi ném 401 ra ngoài.
                 if (isBeyondLeeway(current, now)) {
                     refreshTokenRepository.revokeFamily(current.familyId(), now);
                 }
-                throw new UnauthorizedException("Invalid or expired refresh token");
+                return null;
             }
 
             if (!current.isUsable(now)) {
@@ -119,6 +120,10 @@ public class AuthService {
             refreshTokenRepository.save(current.revoke(now));
             return issueTokens(user, current.familyId());
         });
+        if (result == null) {
+            throw new UnauthorizedException("Invalid or expired refresh token");
+        }
+        return result;
     }
 
     /**
