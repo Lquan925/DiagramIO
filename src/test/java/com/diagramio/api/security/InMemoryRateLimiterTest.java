@@ -1,6 +1,7 @@
 package com.diagramio.api.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -78,6 +79,58 @@ class InMemoryRateLimiterTest {
         rateLimiter.reset();
 
         assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue();
+    }
+
+    @Test
+    void evictsExpiredKeysAfterWindowDuration() {
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue();
+        assertThat(rateLimiter.tryAcquire("client-2").allowed()).isTrue();
+        rateLimiter.cleanUp();
+        assertThat(rateLimiter.estimatedSize()).isEqualTo(2);
+
+        clock.advance(Duration.ofSeconds(61));
+        rateLimiter.cleanUp();
+
+        assertThat(rateLimiter.estimatedSize()).isZero();
+    }
+
+    @Test
+    void keepsKeyAliveWhileAccessedWithinWindow() {
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue(); // t=0s
+        clock.advance(Duration.ofSeconds(40));
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue(); // t=40s
+        clock.advance(Duration.ofSeconds(30)); // t=70s (mới 30s từ lần cuối)
+
+        rateLimiter.cleanUp();
+        assertThat(rateLimiter.estimatedSize()).isEqualTo(1);
+        // Lượt t=0s đã hết hạn, chỉ còn lượt t=40s -> gửi thêm 2 lần vẫn được, lần thứ 3 (tổng 4) mới bị chặn
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue();
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isTrue();
+        assertThat(rateLimiter.tryAcquire("client-1").allowed()).isFalse();
+    }
+
+    @Test
+    void boundsTrackedKeysToMaxKeys() {
+        InMemoryRateLimiter bounded = new InMemoryRateLimiter(3, Duration.ofSeconds(60), 2, clock);
+
+        assertThat(bounded.tryAcquire("client-1").allowed()).isTrue();
+        assertThat(bounded.tryAcquire("client-2").allowed()).isTrue();
+        assertThat(bounded.tryAcquire("client-3").allowed()).isTrue();
+        bounded.cleanUp();
+
+        assertThat(bounded.estimatedSize()).isLessThanOrEqualTo(2);
+    }
+
+    @Test
+    void rejectsInvalidConfiguration() {
+        assertThatThrownBy(() -> new InMemoryRateLimiter(0, Duration.ofSeconds(60), 10, clock))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new InMemoryRateLimiter(3, Duration.ZERO, 10, clock))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new InMemoryRateLimiter(3, Duration.ofSeconds(60), 0, clock))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new InMemoryRateLimiter(3, Duration.ofSeconds(60), 10, null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     private static class MutableClock extends Clock {

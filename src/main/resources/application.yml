@@ -46,6 +46,7 @@ rate-limit:
   auth:
     max-requests: 10
     window-seconds: 60
+    max-keys: 10000
 
 cleanup:
   refresh-tokens:

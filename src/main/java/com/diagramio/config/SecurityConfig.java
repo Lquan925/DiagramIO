@@ -56,8 +56,9 @@ public class SecurityConfig {
     @Bean
     public RateLimiter rateLimiter(
             @Value("${rate-limit.auth.max-requests:10}") int maxRequests,
-            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds) {
-        return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds));
+            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds,
+            @Value("${rate-limit.auth.max-keys:10000}") long maxKeys) {
+        return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys);
     }
 
     @Bean
