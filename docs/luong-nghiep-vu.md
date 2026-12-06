@@ -99,6 +99,12 @@ Snapshot là bản chụp cố định của `data` tại thời điểm lưu, �
 
 Endpoint: `POST /diagrams/{id}/versions/{version_id}/restore`.
 
+Body bắt buộc: `{"expectedVersion":5}`. Đây là version hiện tại từ GET diagram, không phải số snapshot.
+Body thiếu hoặc expectedVersion không phải số nguyên không âm trả 400.
+Trong cùng transaction: khóa dòng sơ đồ -> kiểm tra quyền EDIT -> so expectedVersion -> tìm snapshot -> backup -> ghi đè.
+Version lệch trả 409 trước mọi thao tác ghi; không tạo backup và không đổi dữ liệu/version.
+Client cần tải lại sơ đồ và xác nhận lại ý định trước khi thử lại.
+
 Khôi phục là chép `data` của một snapshot cũ vào sơ đồ hiện tại. Theo đặc tả, trạng thái hiện tại phải được tự động sao lưu trước, để nếu khôi phục nhầm thì vẫn lấy lại được.
 
 ![Khôi phục phiên bản](diagrams/6-khoi-phuc-phien-ban.drawio.svg)

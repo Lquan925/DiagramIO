@@ -59,7 +59,7 @@ class CompressionE2eTest extends CompressionHttpTestBase {
         assertThat(rawGet(versionPath, "gzip", stranger).statusCode()).isEqualTo(403);
         var snapshotData = json(rawGet(versionPath, "gzip", owner)).path("data");
         assertStatus(updateDiagram(owner, id, "Changed", "UML", getDiagram(owner, id).path("version").asInt(), emptyData(), false), 200);
-        var restored = post(versionPath + "/restore").bearer(owner.accessToken()).send();
+        var restored = post(versionPath + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt())).bearer(owner.accessToken()).send();
         assertStatus(restored, 200);
         assertThat(restored.json().path("data")).isEqualTo(snapshotData);
         assertThat(json(rawGet(API + "/diagrams/" + id, "gzip", owner)).path("data")).isEqualTo(snapshotData);

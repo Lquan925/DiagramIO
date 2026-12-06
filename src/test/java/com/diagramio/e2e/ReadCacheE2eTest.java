@@ -164,9 +164,9 @@ class ReadCacheE2eTest extends E2eTestBase {
         assertStatus(historyBefore, 200);
         Res snapshotBefore = get(API + "/diagrams/" + id + "/versions/" + versionId).as(owner).send();
         assertStatus(snapshotBefore, 200);
-        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore")
+        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(owner).send(), 404);
-        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(viewer).send(), 403);
         for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {
             assertThat(getDiagram(caller, id)).isEqualTo(beforeFailedRestore);
@@ -182,7 +182,12 @@ class ReadCacheE2eTest extends E2eTestBase {
         assertThat(sharedAfterFailure.json().path("data")).isEqualTo(dataWith("v2"));
         assertThat(sharedAfterFailure.json().path("version")).isEqualTo(beforeFailedRestore.path("version"));
 
-        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        JsonNode warmBefore = getDiagram(owner, id);
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+                .as(owner).json(obj("expectedVersion", warmBefore.path("version").asInt() - 1)).send(), 409);
+        assertThat(getDiagram(owner, id)).isEqualTo(warmBefore);
+        assertThat(allPages(owner, API + "/diagrams/" + id + "/versions")).hasSize(1);
+        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .share(editToken).send();
         assertStatus(restored, 200);
         assertThat(restored.json().path("data")).isEqualTo(dataWith("v1"));

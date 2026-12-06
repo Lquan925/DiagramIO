@@ -38,6 +38,12 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -76,6 +82,12 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "204":
           description: Đã thu hồi refresh token
         "400":
@@ -105,6 +117,12 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -143,6 +161,12 @@ paths:
               $ref: "#/components/schemas/RegisterRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -253,6 +277,12 @@ paths:
               $ref: "#/components/schemas/CreateDiagramRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -439,6 +469,12 @@ paths:
               $ref: "#/components/schemas/UpdateDiagramRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -540,6 +576,12 @@ paths:
               $ref: "#/components/schemas/CreateShareRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -643,6 +685,12 @@ paths:
               $ref: "#/components/schemas/UpdateShareRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -754,6 +802,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateVersionRequest"
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -842,7 +896,7 @@ paths:
   /api/v1/diagrams/{id}/versions/{version_id}/restore:
     post:
       description: Owner hoặc editor. Trạng thái hiện tại được tự động lưu thành một
-        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1.
+        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1. Body bắt buộc expectedVersion từ GET diagram; lệch version trả 409 và không ghi dữ liệu.
       operationId: restore
       parameters:
       - in: path
@@ -857,7 +911,25 @@ paths:
         schema:
           type: string
           format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreVersionRequest"
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "400":
+          description: Body thiếu hoặc expectedVersion không phải số nguyên không âm
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -887,7 +959,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: "Sơ đồ vừa bị người khác cập nhật, thử lại"
+          description: "expectedVersion lệch version hiện tại; tải lại sơ đồ trước khi thử lại"
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
@@ -979,6 +1051,12 @@ paths:
               $ref: "#/components/schemas/ChangePasswordRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "204":
           description: Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản
         "400":
@@ -1251,6 +1329,17 @@ components:
           type: string
           maxLength: 50
           minLength: 0
+    RestoreVersionRequest:
+      type: object
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 5
+          description: Version hiện tại từ GET diagram, không phải versionNumber của snapshot
     RestoreVersionResponse:
       type: object
       properties:
