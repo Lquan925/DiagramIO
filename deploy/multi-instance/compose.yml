@@ -89,9 +89,54 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    environment:
+      MONITORING_SECRET_TOKEN: ${MONITORING_SECRET_TOKEN:?Set a separate monitoring token}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        printf '%s' "$$MONITORING_SECRET_TOKEN" > /tmp/monitoring_token
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus \
+          --storage.tsdb.retention.time=7d
+    ports: ['${MONITORING_BIND_IP:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090']
+    volumes:
+      - './monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro'
+      - 'prometheus_data:/prometheus'
+    networks: [edge, private]
+    cpus: ${PROMETHEUS_CPUS:-0.5}
+    mem_limit: ${PROMETHEUS_MEMORY:-256m}
+    depends_on:
+      backend1:
+        condition: service_healthy
+      backend2:
+        condition: service_healthy
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    ports: ['${MONITORING_BIND_IP:-127.0.0.1}:${GRAFANA_PORT:-3001}:3000']
+    volumes:
+      - './monitoring/grafana/provisioning:/etc/grafana/provisioning:ro'
+      - './monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro'
+      - 'grafana_data:/var/lib/grafana'
+    networks: [edge, private]
+    cpus: ${GRAFANA_CPUS:-0.5}
+    mem_limit: ${GRAFANA_MEMORY:-256m}
+    depends_on:
+      - prometheus
 
 volumes:
   postgres_data:
+  prometheus_data:
+  grafana_data:
 networks:
   edge: {}
   private:
