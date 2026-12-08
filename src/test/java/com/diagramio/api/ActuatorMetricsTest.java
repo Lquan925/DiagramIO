@@ -68,6 +68,16 @@ class ActuatorMetricsTest {
     }
 
     @Test
+    void livenessAndReadinessProbes_arePublicAndUp() throws Exception {
+        mockMvc.perform(get("/actuator/health/liveness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mockMvc.perform(get("/actuator/health/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
     void prometheusEndpoint_accessibleWithMonitoringToken() throws Exception {
         mockMvc.perform(get("/actuator/prometheus")
                         .header("X-Monitoring-Token", "monitoring-secret-token-32chars-ok"))
