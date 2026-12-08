@@ -176,6 +176,11 @@ resilience4j:
         exponential-backoff-multiplier: 2
         enable-randomized-wait: true
         randomized-wait-factor: 0.5
+        retry-exceptions:
+          - org.springframework.dao.TransientDataAccessException
+          - org.springframework.dao.DataAccessResourceFailureException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
         ignore-exceptions:
           - com.diagramio.domain.exception.OptimisticLockConflictException
           - com.diagramio.domain.exception.DomainException

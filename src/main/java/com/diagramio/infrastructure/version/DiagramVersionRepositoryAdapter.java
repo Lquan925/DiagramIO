@@ -4,6 +4,7 @@ import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.version.DiagramVersion;
 import com.diagramio.domain.version.DiagramVersionSummary;
 import com.diagramio.domain.version.DiagramVersionRepository;
+import io.github.resilience4j.retry.annotation.Retry;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import org.springframework.data.domain.PageRequest;
@@ -47,17 +48,20 @@ public class DiagramVersionRepositoryAdapter implements DiagramVersionRepository
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public List<DiagramVersionSummary> findByDiagramId(UUID diagramId, int page, int size) {
         return jpaRepository.findByDiagramIdOrderByVersionNumberDesc(diagramId,
                 PageRequest.of(page, size));
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public long countByDiagramId(UUID diagramId) {
         return jpaRepository.countByDiagramId(diagramId);
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public Optional<DiagramVersion> findByIdAndDiagramId(UUID id, UUID diagramId) {
         return jpaRepository.findByIdAndDiagramId(id, diagramId).map(DiagramVersionEntity::toDomain);
     }

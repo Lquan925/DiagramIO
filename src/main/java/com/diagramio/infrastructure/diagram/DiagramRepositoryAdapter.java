@@ -10,6 +10,7 @@ import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.infrastructure.cache.ReadCache;
 import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.retry.annotation.Retry;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -59,11 +60,13 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public Optional<Diagram> findById(UUID id) {
         return cache.findDiagram(id, () -> repository.findById(id).map(mapper::toDomain));
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public DiagramPage findByOwnerId(UUID ownerId, DiagramType diagramType, String title, int page, int size) {
         var parameters = new LinkedHashMap<String, Object>();
         String filter = buildOwnerFilter(ownerId, diagramType, title, parameters);
@@ -71,11 +74,13 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public DiagramPage findPublicDiagrams(int page, int size) {
         return findPage("is_public = true", Map.of(), page, size);
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public DiagramCursorPage findByOwnerIdCursor(UUID ownerId, DiagramType diagramType, String title,
                                                  DiagramCursor cursor, int size) {
         var parameters = new LinkedHashMap<String, Object>();
@@ -84,6 +89,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public DiagramCursorPage findPublicDiagramsCursor(DiagramCursor cursor, int size) {
         return findCursorPage("is_public = true", Map.of(), cursor, size);
     }
