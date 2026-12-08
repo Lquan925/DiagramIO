@@ -48,6 +48,16 @@ rate-limit:
     max-requests: 10
     window-seconds: 60
     max-keys: 10000
+  throttling:
+    anonymous-max-requests: ${RATE_LIMIT_THROTTLING_ANON_MAX:60}
+    authenticated-max-requests: ${RATE_LIMIT_THROTTLING_USER_MAX:200}
+    heavy-max-requests: ${RATE_LIMIT_THROTTLING_HEAVY_MAX:30}
+    window-seconds: ${RATE_LIMIT_THROTTLING_WINDOW_SECONDS:60}
+    max-keys: ${RATE_LIMIT_THROTTLING_MAX_KEYS:10000}
+
+health:
+  cache-ttl: ${HEALTH_CACHE_TTL:2s}
+  check-timeout: ${HEALTH_CHECK_TIMEOUT:1s}
 
 cleanup:
   refresh-tokens:
@@ -129,3 +139,48 @@ app:
   http:
     # Total HTTP body, separate from DiagramData 2 MiB. Spring MB = 1024*1024 bytes.
     max-request-body-size: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:8MB}
+
+resilience4j:
+  bulkhead:
+    instances:
+      bcrypt:
+        max-concurrent-calls: ${RESILIENCE_BCRYPT_MAX_CONCURRENT_CALLS:4}
+        max-wait-duration: ${RESILIENCE_BCRYPT_MAX_WAIT:0ms}
+      diagramWrite:
+        max-concurrent-calls: ${RESILIENCE_WRITE_MAX_CONCURRENT_CALLS:8}
+        max-wait-duration: ${RESILIENCE_WRITE_MAX_WAIT:0ms}
+  circuitbreaker:
+    configs:
+      default:
+        register-health-indicator: true
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+    instances:
+      readReplica:
+        base-config: default
+      redisCache:
+        base-config: default
+      minioStorage:
+        base-config: default
+  retry:
+    configs:
+      idempotent:
+        max-attempts: 3
+        wait-duration: 100ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        randomized-wait-factor: 0.5
+        ignore-exceptions:
+          - com.diagramio.domain.exception.OptimisticLockConflictException
+          - com.diagramio.domain.exception.DomainException
+    instances:
+      idempotentRead:
+        base-config: idempotent
+      minioStorage:
+        base-config: idempotent

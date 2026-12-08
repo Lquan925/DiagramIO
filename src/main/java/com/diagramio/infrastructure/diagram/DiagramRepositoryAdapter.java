@@ -9,6 +9,7 @@ import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.infrastructure.cache.ReadCache;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -45,6 +46,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
      * nếu người khác vừa ghi trước thì trả về 409 thay vì lỗi lúc commit.
      */
     @Override
+    @Bulkhead(name = "diagramWrite", type = Bulkhead.Type.SEMAPHORE)
     public Diagram save(Diagram diagram) {
         try {
             Diagram saved = mapper.toDomain(repository.saveAndFlush(mapper.toEntity(diagram)));

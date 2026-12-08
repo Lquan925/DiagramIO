@@ -9,6 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.NotFoundException;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
@@ -45,6 +49,16 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping(value = "/json-only", consumes = MediaType.APPLICATION_JSON_VALUE)
         void jsonOnly(@RequestBody String body) {
+        }
+
+        @GetMapping("/bulkhead-full")
+        void bulkheadFull() {
+            throw BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("bcrypt"));
+        }
+
+        @GetMapping("/circuit-open")
+        void circuitOpen() {
+            throw CallNotPermittedException.createCallNotPermittedException(CircuitBreaker.ofDefaults("minioStorage"));
         }
     }
 
@@ -96,5 +110,23 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/json-only").contentType(MediaType.TEXT_PLAIN).content("x"))
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(jsonPath("$.status").value(415));
+    }
+
+    @Test
+    void bulkheadFullBecomes503WithRetryAfter() throws Exception {
+        mockMvc.perform(get("/bulkhead-full"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.path").value("/bulkhead-full"));
+    }
+
+    @Test
+    void circuitBreakerOpenBecomes503WithRetryAfter() throws Exception {
+        mockMvc.perform(get("/circuit-open"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "5"))
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.path").value("/circuit-open"));
     }
 }
