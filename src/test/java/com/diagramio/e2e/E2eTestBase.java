@@ -31,7 +31,12 @@ import org.testcontainers.containers.PostgreSQLContainer;
  * available the static block throws and the suite fails loudly instead of being skipped.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties = "rate-limit.auth.max-requests=10000")
+@TestPropertySource(properties = {
+        "rate-limit.auth.max-requests=10000",
+        "rate-limit.throttling.anonymous-max-requests=10000",
+        "rate-limit.throttling.authenticated-max-requests=10000",
+        "rate-limit.throttling.heavy-max-requests=10000"
+})
 public abstract class E2eTestBase {
 
     @ServiceConnection

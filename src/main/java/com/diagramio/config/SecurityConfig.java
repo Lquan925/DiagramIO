@@ -122,8 +122,21 @@ public class SecurityConfig {
                                                    HttpBodyProperties bodyProperties,
                                                    CorsConfigurationSource corsConfigurationSource,
                                                    @Value("${monitoring.secret-token:monitoring-secret-token-32chars-ok}") String monitoringSecretToken,
-                                                   @Value("${monitoring.allow-local:true}") boolean monitoringAllowLocal)
+                                                   @Value("${monitoring.allow-local:true}") boolean monitoringAllowLocal,
+                                                   @Value("${rate-limit.throttling.anonymous-max-requests:60}") int anonymousMaxRequests,
+                                                   @Value("${rate-limit.throttling.authenticated-max-requests:200}") int authenticatedMaxRequests,
+                                                   @Value("${rate-limit.throttling.heavy-max-requests:30}") int heavyMaxRequests,
+                                                   @Value("${rate-limit.throttling.window-seconds:60}") int throttlingWindowSeconds,
+                                                   @Value("${rate-limit.throttling.max-keys:10000}") long throttlingMaxKeys)
             throws Exception {
+        Duration throttlingWindow = Duration.ofSeconds(throttlingWindowSeconds);
+        RateLimitFilter rateLimitFilter = new RateLimitFilter(
+                rateLimiter,
+                new InMemoryRateLimiter(anonymousMaxRequests, throttlingWindow, throttlingMaxKeys),
+                new InMemoryRateLimiter(authenticatedMaxRequests, throttlingWindow, throttlingMaxKeys),
+                new InMemoryRateLimiter(heavyMaxRequests, throttlingWindow, throttlingMaxKeys),
+                objectMapper
+        );
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(AbstractHttpConfigurer::disable)
@@ -138,11 +151,10 @@ public class SecurityConfig {
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new MonitoringSecurityFilter(monitoringSecretToken, monitoringAllowLocal, objectMapper),
                         UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new RateLimitFilter(rateLimiter, objectMapper),
-                        UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new JwtAuthenticationFilter(jwtTokenProvider),
                         UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(new ShareTokenAuthenticationFilter(shareService), JwtAuthenticationFilter.class);
+                .addFilterAfter(rateLimitFilter, JwtAuthenticationFilter.class)
+                .addFilterAfter(new ShareTokenAuthenticationFilter(shareService), RateLimitFilter.class);
         return http.build();
     }
 

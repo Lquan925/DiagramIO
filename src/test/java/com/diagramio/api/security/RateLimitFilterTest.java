@@ -11,11 +11,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class RateLimitFilterTest {
 
@@ -111,5 +116,62 @@ class RateLimitFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(rateLimiter).tryAcquire("203.0.113.195:/api/v1/auth/register");
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void tieredThrottlingGivesAuthenticatedUsersHigherQuotaThanAnonymous() throws ServletException, IOException {
+        RateLimitFilter tiered = new RateLimitFilter(
+                rateLimiter,
+                new InMemoryRateLimiter(1, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(3, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(1, Duration.ofSeconds(60)),
+                objectMapper
+        );
+
+        // Anonymous: 1st allowed, 2nd -> 429
+        MockHttpServletResponse anon1 = invoke(tiered, "GET", "/api/v1/diagrams/public", "10.0.0.5");
+        MockHttpServletResponse anon2 = invoke(tiered, "GET", "/api/v1/diagrams/public", "10.0.0.5");
+        assertThat(anon1.getStatus()).isEqualTo(200);
+        assertThat(anon2.getStatus()).isEqualTo(429);
+
+        // Authenticated user: 3 allowed, 4th -> 429
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("user-123", null, List.of()));
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.5").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.5").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.5").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.5").getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void heavyPayloadEndpointsUseDedicatedQuota() throws ServletException, IOException {
+        RateLimitFilter tiered = new RateLimitFilter(
+                rateLimiter,
+                new InMemoryRateLimiter(10, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(10, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(1, Duration.ofSeconds(60)),
+                objectMapper
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("user-999", null, List.of()));
+
+        assertThat(invoke(tiered, "PUT", "/api/v1/diagrams/d1", "10.0.0.9").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "POST", "/api/v1/diagrams/d1/exports", "10.0.0.9").getStatus()).isEqualTo(429);
+        // Normal reads are still allowed under authenticated quota
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams/d1", "10.0.0.9").getStatus()).isEqualTo(200);
+    }
+
+    private MockHttpServletResponse invoke(RateLimitFilter target, String method, String uri, String ip)
+            throws ServletException, IOException {
+        MockHttpServletRequest req = new MockHttpServletRequest(method, uri);
+        req.setRemoteAddr(ip);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        target.doFilter(req, res, new MockFilterChain());
+        return res;
     }
 }
