@@ -974,7 +974,7 @@ paths:
                 type: object
                 additionalProperties:
                   type: string
-          description: Dịch vụ và CSDL hoạt động
+          description: Dịch vụ và các phụ thuộc chính hoạt động
         "503":
           content:
             '*/*':
@@ -982,9 +982,9 @@ paths:
                 type: object
                 additionalProperties:
                   type: string
-          description: Mất kết nối CSDL
+          description: Mất kết nối phụ thuộc chính
       security: []
-      summary: Kiểm tra dịch vụ và kết nối CSDL
+      summary: Kiểm tra dịch vụ và kết nối phụ thuộc CSDL, Replica, Redis, MinIO
       tags:
       - System
   /api/v1/shares/{token}:

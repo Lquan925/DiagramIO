@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Trạng thái dịch vụ và các phụ thuộc hạ tầng: 200 nếu các phụ thuộc chính đều ổn, 503 nếu lỗi.
- * Cache kết quả (mặc định 2s) và giới hạn timeout từng kiểm tra (mặc định 1s) để tránh spam SELECT 1 hay treo thread.
+ * Cache kết quả mặc định 2s và giới hạn timeout mỗi kiểm tra mặc định 1s để tránh spam SELECT 1 hay treo thread.
  */
 @RestController
 @RequestMapping("/api/v1/health")
@@ -74,7 +74,7 @@ public class HealthController {
     }
 
     @GetMapping
-    @Operation(summary = "Kiểm tra dịch vụ và kết nối phụ thuộc (CSDL, Replica, Redis, MinIO)")
+    @Operation(summary = "Kiểm tra dịch vụ và kết nối phụ thuộc CSDL, Replica, Redis, MinIO")
     @ApiResponse(responseCode = "200", description = "Dịch vụ và các phụ thuộc chính hoạt động")
     @ApiResponse(responseCode = "503", description = "Mất kết nối phụ thuộc chính")
     public ResponseEntity<Map<String, String>> health() {
@@ -95,41 +95,53 @@ public class HealthController {
             if (current != null && !cacheTtl.isZero() && !cacheTtl.isNegative() && now.isBefore(current.expiresAt())) {
                 return current;
             }
-            CachedSnapshot fresh = probeAll(now);
+            CachedSnapshot fresh = probeAll();
             cached = fresh;
             return fresh;
         }
     }
 
-    private CachedSnapshot probeAll(Instant now) {
-        boolean databaseUp = runWithTimeout(databaseHealth::isUp);
+    private CachedSnapshot probeAll() {
+        long deadlineNanos = System.nanoTime() + checkTimeout.toNanos();
+        CompletableFuture<Boolean> dbFuture = startProbe(databaseHealth::isUp);
+        List<PendingCheck> pending = dependencyChecks.stream()
+                .filter(check -> check.name() != null && !check.name().isBlank()
+                        && !"status".equals(check.name()) && !"database".equals(check.name()))
+                .map(check -> new PendingCheck(check, startProbe(check::isUp)))
+                .toList();
+
+        boolean databaseUp = awaitProbe(dbFuture, deadlineNanos);
         boolean overallUp = databaseUp;
 
         Map<String, String> details = new LinkedHashMap<>();
-        details.put("status", "UP"); // placeholder, updated after all checks
+        details.put("status", "UP");
         details.put("database", databaseUp ? "UP" : "DOWN");
 
-        for (DependencyHealthCheck check : dependencyChecks) {
-            boolean up = runWithTimeout(check::isUp);
-            details.put(check.name(), up ? "UP" : "DOWN");
-            if (check.critical() && !up) {
+        for (PendingCheck entry : pending) {
+            boolean up = awaitProbe(entry.future(), deadlineNanos);
+            details.put(entry.check().name(), up ? "UP" : "DOWN");
+            if (entry.check().critical() && !up) {
                 overallUp = false;
             }
         }
         details.put("status", overallUp ? "UP" : "DOWN");
-        return new CachedSnapshot(overallUp, Map.copyOf(details), now.plus(cacheTtl));
+        return new CachedSnapshot(overallUp, Map.copyOf(details), clock.instant().plus(cacheTtl));
     }
 
-    private boolean runWithTimeout(BooleanSupplier check) {
-        CompletableFuture<Boolean> future = CompletableFuture.supplyAsync(() -> {
+    private CompletableFuture<Boolean> startProbe(BooleanSupplier check) {
+        return CompletableFuture.supplyAsync(() -> {
             try {
                 return check.getAsBoolean();
             } catch (RuntimeException ex) {
                 return false;
             }
         }, executor);
+    }
+
+    private static boolean awaitProbe(CompletableFuture<Boolean> future, long deadlineNanos) {
+        long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
         try {
-            return Boolean.TRUE.equals(future.get(checkTimeout.toMillis(), TimeUnit.MILLISECONDS));
+            return Boolean.TRUE.equals(future.get(remainingNanos, TimeUnit.NANOSECONDS));
         } catch (Exception ex) {
             future.cancel(true);
             return false;
@@ -139,6 +151,9 @@ public class HealthController {
     @PreDestroy
     void shutdown() {
         executor.shutdownNow();
+    }
+
+    private record PendingCheck(DependencyHealthCheck check, CompletableFuture<Boolean> future) {
     }
 
     private record CachedSnapshot(boolean overallUp, Map<String, String> body, Instant expiresAt) {

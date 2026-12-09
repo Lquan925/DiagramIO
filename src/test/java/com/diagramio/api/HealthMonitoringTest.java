@@ -116,6 +116,69 @@ class HealthMonitoringTest {
         }
     }
 
+    @Test
+    void runsSlowChecksInParallelWithinSingleTimeoutBudgetAndIgnoresReservedNames() {
+        DatabaseHealth slowDb = () -> {
+            sleepMillis(2_000);
+            return true;
+        };
+        DependencyHealthCheck slowReplica = namedCheck("readReplica", () -> {
+            sleepMillis(2_000);
+            return true;
+        });
+        DependencyHealthCheck slowMinio = namedCheck("minio", () -> {
+            sleepMillis(2_000);
+            return true;
+        });
+        DependencyHealthCheck reservedOverride = namedCheck("database", () -> true);
+        DependencyHealthCheck healthyRedis = namedCheck("redis", () -> true);
+
+        HealthController controller = new HealthController(
+                slowDb,
+                List.of(slowReplica, slowMinio, reservedOverride, healthyRedis),
+                Clock.systemUTC(),
+                Duration.ZERO,
+                Duration.ofMillis(150));
+        try {
+            long start = System.nanoTime();
+            ResponseEntity<Map<String, String>> response = controller.health();
+            long elapsedMs = Duration.ofNanos(System.nanoTime() - start).toMillis();
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(response.getBody())
+                    .containsEntry("status", "DOWN")
+                    .containsEntry("database", "DOWN")
+                    .containsEntry("readReplica", "DOWN")
+                    .containsEntry("minio", "DOWN")
+                    .containsEntry("redis", "UP");
+            assertThat(elapsedMs).isLessThan(700);
+        } finally {
+            controller.shutdown();
+        }
+    }
+
+    private static DependencyHealthCheck namedCheck(String name, java.util.function.BooleanSupplier check) {
+        return new DependencyHealthCheck() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public boolean isUp() {
+                return check.getAsBoolean();
+            }
+        };
+    }
+
+    private static void sleepMillis(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private final AtomicReference<Instant> current;
 

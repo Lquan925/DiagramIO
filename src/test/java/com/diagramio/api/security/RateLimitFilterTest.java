@@ -7,12 +7,15 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.diagramio.domain.access.Caller;
+import com.diagramio.domain.access.ShareRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -162,8 +165,31 @@ class RateLimitFilterTest {
 
         assertThat(invoke(tiered, "PUT", "/api/v1/diagrams/d1", "10.0.0.9").getStatus()).isEqualTo(200);
         assertThat(invoke(tiered, "POST", "/api/v1/diagrams/d1/exports", "10.0.0.9").getStatus()).isEqualTo(429);
+        assertThat(invoke(tiered, "POST", "/api/v1/diagrams/d1/versions/v1/restore", "10.0.0.9").getStatus()).isEqualTo(429);
         // Normal reads are still allowed under authenticated quota
         assertThat(invoke(tiered, "GET", "/api/v1/diagrams/d1", "10.0.0.9").getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void callerWithoutUserIdUsesAnonymousTierWhileJwtCallerUsesUserIdKey() throws ServletException, IOException {
+        RateLimitFilter tiered = new RateLimitFilter(
+                rateLimiter,
+                new InMemoryRateLimiter(1, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(2, Duration.ofSeconds(60)),
+                new InMemoryRateLimiter(1, Duration.ofSeconds(60)),
+                objectMapper
+        );
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(Caller.shareToken(UUID.randomUUID(), ShareRole.VIEW), null, List.of()));
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams/public", "10.0.0.15").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams/public", "10.0.0.15").getStatus()).isEqualTo(429);
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(Caller.user(UUID.randomUUID()), null, List.of()));
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.15").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.15").getStatus()).isEqualTo(200);
+        assertThat(invoke(tiered, "GET", "/api/v1/diagrams", "10.0.0.15").getStatus()).isEqualTo(429);
     }
 
     private MockHttpServletResponse invoke(RateLimitFilter target, String method, String uri, String ip)

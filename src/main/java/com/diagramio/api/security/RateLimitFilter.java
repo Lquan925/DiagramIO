@@ -1,6 +1,7 @@
 package com.diagramio.api.security;
 
 import com.diagramio.api.dto.ErrorResponse;
+import com.diagramio.domain.access.Caller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -19,11 +20,11 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Filter kiểm soát tần suất (rate limit / throttling) theo tầng:
+ * Filter kiểm soát tần suất theo tầng:
  * <ul>
- *   <li>Auth endpoints (/api/v1/auth/login, register, refresh-token): hạn mức chặt theo IP.</li>
- *   <li>Heavy payload endpoints (PUT /api/v1/diagrams/{id}, POST versions/exports): hạn mức riêng tránh nghẽn 2 MB.</li>
- *   <li>API chung (/api/v1/**): phân tầng khách anonymous &lt; user đã đăng nhập.</li>
+ *   <li>Auth endpoints gồm /api/v1/auth/login, register, refresh-token: hạn mức chặt theo IP.</li>
+ *   <li>Heavy payload endpoints gồm PUT /api/v1/diagrams/{id}, POST versions, POST restore và POST exports: hạn mức riêng tránh nghẽn 2 MB.</li>
+ *   <li>API chung dưới /api/v1/**: phân tầng khách anonymous thấp hơn user đã đăng nhập.</li>
  * </ul>
  */
 public class RateLimitFilter extends OncePerRequestFilter {
@@ -35,7 +36,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     );
 
     private static final Pattern DIAGRAM_UPDATE_PATH = Pattern.compile("^/api/v1/diagrams/[^/]+$");
-    private static final Pattern DIAGRAM_HEAVY_POST_PATH = Pattern.compile("^/api/v1/diagrams/[^/]+/(versions|exports)$");
+    private static final Pattern DIAGRAM_HEAVY_POST_PATH = Pattern.compile(
+            "^/api/v1/diagrams/[^/]+/(?:versions|exports|versions/[^/]+/restore)$");
 
     private final RateLimiter authRateLimiter;
     private final RateLimiter anonymousLimiter;
@@ -130,6 +132,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
             return null;
+        }
+        if (auth.getPrincipal() instanceof Caller caller) {
+            return caller.userId() != null ? caller.userId().toString() : null;
         }
         String name = auth.getName();
         return (name == null || name.isBlank()) ? null : name;
