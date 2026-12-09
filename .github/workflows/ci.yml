@@ -39,7 +39,7 @@ jobs:
       - name: Run unit, web-slice, and architecture tests
         run: |
           ./mvnw -B test \
-            -Dtest="com.diagramio.*Test,com.diagramio.api.**.*Test,com.diagramio.config.**.*Test,com.diagramio.domain.**.*Test,com.diagramio.infrastructure.DiagramShareMapperTest,com.diagramio.infrastructure.auth.**.*Test,com.diagramio.infrastructure.cache.**.*Test,com.diagramio.infrastructure.diagram.**.*Test,com.diagramio.infrastructure.security.**.*Test"
+            -Dtest="com.diagramio.*Test,com.diagramio.api.**.*Test,com.diagramio.config.**.*Test,com.diagramio.domain.**.*Test,com.diagramio.infrastructure.DiagramShareMapperTest,com.diagramio.infrastructure.auth.**.*Test,com.diagramio.infrastructure.cache.**.*Test,com.diagramio.infrastructure.diagram.**.*Test,com.diagramio.infrastructure.resilience.**.*Test,com.diagramio.infrastructure.security.**.*Test"
 
       - name: Verify no skipped tests and publish summary
         run: |

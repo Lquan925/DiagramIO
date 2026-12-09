@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.diagramio.domain.diagram.Diagram;
@@ -21,26 +22,20 @@ import com.diagramio.infrastructure.security.SampleAccountSecurityManager;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
-import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
-import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest(properties = {
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
@@ -50,30 +45,13 @@ import org.springframework.test.web.servlet.MockMvc;
         "resilience4j.circuitbreaker.configs.default.sliding-window-size=4",
         "resilience4j.circuitbreaker.configs.default.minimum-number-of-calls=4",
         "resilience4j.circuitbreaker.configs.default.failure-rate-threshold=50",
-        "resilience4j.circuitbreaker.configs.default.wait-duration-in-open-state=150ms",
+        "resilience4j.circuitbreaker.configs.default.wait-duration-in-open-state=30s",
         "resilience4j.circuitbreaker.configs.default.permitted-number-of-calls-in-half-open-state=2",
         "resilience4j.circuitbreaker.configs.default.automatic-transition-from-open-to-half-open-enabled=false"
 })
 @AutoConfigureMockMvc
-@Import(ResilienceCircuitBreakerAndRetryTest.TestConfig.class)
+@Import(MockPostgresTestConfig.class)
 class ResilienceCircuitBreakerAndRetryTest {
-
-    @TestConfiguration
-    static class TestConfig {
-        @Bean
-        @Primary
-        public DataSource dataSource() throws SQLException {
-            DataSource ds = mock(DataSource.class);
-            Connection conn = mock(Connection.class);
-            DatabaseMetaData meta = mock(DatabaseMetaData.class);
-            when(ds.getConnection()).thenReturn(conn);
-            when(conn.getMetaData()).thenReturn(meta);
-            when(meta.getDatabaseProductName()).thenReturn("PostgreSQL");
-            when(meta.getDatabaseMajorVersion()).thenReturn(15);
-            when(meta.getDatabaseMinorVersion()).thenReturn(0);
-            return ds;
-        }
-    }
 
     @Autowired
     private DiagramRepository diagramRepository;
@@ -100,11 +78,10 @@ class ResilienceCircuitBreakerAndRetryTest {
     }
 
     @Test
-    void readReplicaCircuitBreakerTransitionsClosedOpenHalfOpenClosedWithPrimaryFallback() throws InterruptedException {
+    void readReplicaCircuitBreakerTransitionsClosedOpenHalfOpenClosedWithPrimaryFallback() throws Exception {
         CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("readReplica");
         assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
 
-        // 4 consecutive failures exceed 50% threshold -> transitions to OPEN
         for (int i = 0; i < 4; i++) {
             String result = executeWithFallback(cb, () -> {
                 throw new DataAccessResourceFailureException("Replica unreachable");
@@ -113,12 +90,17 @@ class ResilienceCircuitBreakerAndRetryTest {
         }
         assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.OPEN);
 
-        // While OPEN, calls are short-circuited immediately to fallback
+        // Fallback keeps readiness healthy when readReplica circuit opens
+        mockMvc.perform(get("/actuator/health/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
         String openResult = executeWithFallback(cb, () -> "replica-data", () -> "primary-fallback");
         assertThat(openResult).isEqualTo("primary-fallback");
 
-        // After wait duration, next call probes in HALF_OPEN; 2 successes close the circuit
-        Thread.sleep(200);
+        cb.transitionToHalfOpenState();
+        assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
+
         String probe1 = executeWithFallback(cb, () -> "replica-recovered", () -> "primary-fallback");
         assertThat(probe1).isEqualTo("replica-recovered");
         assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
@@ -164,6 +146,23 @@ class ResilienceCircuitBreakerAndRetryTest {
         assertThat(result).isPresent();
         assertThat(result.get().getTitle()).isEqualTo("Recovered Diagram");
         verify(diagramJpaRepository, times(3)).findById(id);
+    }
+
+    @Test
+    void idempotentReadSkipsRetryInsideActiveTransaction() {
+        UUID id = UUID.randomUUID();
+        when(diagramJpaRepository.findById(id))
+                .thenThrow(new DataAccessResourceFailureException("Aborted tx"));
+
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> diagramRepository.findById(id))
+                    .isInstanceOf(DataAccessResourceFailureException.class);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+
+        verify(diagramJpaRepository, times(1)).findById(id);
     }
 
     @Test

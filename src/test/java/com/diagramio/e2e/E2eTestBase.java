@@ -35,7 +35,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
         "rate-limit.auth.max-requests=10000",
         "rate-limit.throttling.anonymous-max-requests=10000",
         "rate-limit.throttling.authenticated-max-requests=10000",
-        "rate-limit.throttling.heavy-max-requests=10000"
+        "rate-limit.throttling.heavy-max-requests=10000",
+        "resilience4j.bulkhead.instances.bcrypt.max-wait-duration=5s",
+        "resilience4j.bulkhead.instances.diagramWrite.max-wait-duration=5s"
 })
 public abstract class E2eTestBase {
 

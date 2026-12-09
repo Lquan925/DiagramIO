@@ -145,14 +145,15 @@ resilience4j:
     instances:
       bcrypt:
         max-concurrent-calls: ${RESILIENCE_BCRYPT_MAX_CONCURRENT_CALLS:4}
-        max-wait-duration: ${RESILIENCE_BCRYPT_MAX_WAIT:0ms}
+        max-wait-duration: ${RESILIENCE_BCRYPT_MAX_WAIT:150ms}
       diagramWrite:
         max-concurrent-calls: ${RESILIENCE_WRITE_MAX_CONCURRENT_CALLS:8}
-        max-wait-duration: ${RESILIENCE_WRITE_MAX_WAIT:0ms}
+        max-wait-duration: ${RESILIENCE_WRITE_MAX_WAIT:200ms}
   circuitbreaker:
     configs:
       default:
         register-health-indicator: true
+        allow-health-indicator-to-fail: false
         sliding-window-type: COUNT_BASED
         sliding-window-size: 10
         minimum-number-of-calls: 5
@@ -176,11 +177,7 @@ resilience4j:
         exponential-backoff-multiplier: 2
         enable-randomized-wait: true
         randomized-wait-factor: 0.5
-        retry-exceptions:
-          - org.springframework.dao.TransientDataAccessException
-          - org.springframework.dao.DataAccessResourceFailureException
-          - java.io.IOException
-          - java.util.concurrent.TimeoutException
+        retry-exception-predicate: com.diagramio.infrastructure.resilience.IdempotentReadRetryPredicate
         ignore-exceptions:
           - com.diagramio.domain.exception.OptimisticLockConflictException
           - com.diagramio.domain.exception.DomainException
