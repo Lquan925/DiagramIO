@@ -1,141 +1,140 @@
-# Hướng dẫn giám sát hệ thống với Prometheus Metrics & Spring Boot Actuator
+# Hướng dẫn giám sát hệ thống với Prometheus, Grafana và Actuator
 
-Tài liệu này hướng dẫn cách truy cập, bảo mật và truy vấn các chỉ số giám sát hiệu năng (metrics) của hệ thống DiagramIO phục vụ kiểm thử tải, giám sát vận hành và phát hiện sự cố.
+Tài liệu này hướng dẫn cách truy cập, bảo mật và đọc các chỉ số giám sát hiệu năng của DiagramIO khi kiểm thử tải và theo dõi sự cố.
 
----
+## 1. Kiến trúc giám sát
 
-## 1. Tổng quan kiến trúc giám sát
+DiagramIO dùng Spring Boot Actuator kết hợp Micrometer và Prometheus registry:
 
-DiagramIO sử dụng **Spring Boot Actuator** tích hợp cùng **Micrometer** và **Prometheus registry**:
-- **Health check:** `/actuator/health` (và `/api/v1/health`)
-- **Prometheus Scrape Endpoint:** `/actuator/prometheus` (định dạng text tiêu chuẩn OpenMetrics/Prometheus)
-- **Tập trung đo lường 3 nhóm chỉ số cốt lõi:**
-  1. **Thời gian phản hồi (Response Time / Latency)** theo phân vị P50, P90, P95, P99 và trung bình.
-  2. **Tỷ lệ lỗi (Error Rate)** phân tách theo mã trạng thái HTTP (2xx, 4xx, 5xx, đặc biệt là lỗi 429 Rate Limit).
-  3. **Tình trạng Connection Pool (HikariCP)** gồm số kết nối bận (active), rảnh (idle), hàng đợi chờ (pending) và timeout.
+- Health check và probes tại `/api/v1/health`, `/actuator/health/liveness` và `/actuator/health/readiness`. Endpoint `/api/v1/health` tổng hợp trạng thái CSDL chính và các phụ thuộc hạ tầng, cache kết quả mặc định 2 giây và giới hạn timeout mỗi kiểm tra 1 giây.
+- Prometheus scrape endpoint tại `/actuator/prometheus` theo định dạng OpenMetrics.
+- Hạ tầng Compose trong `deploy/multi-instance/compose.yml` chạy sẵn Prometheus ở cổng `9090` và Grafana ở cổng `3001` với dashboard **DiagramIO - Resilience & Monitoring**.
 
----
+Ba nhóm chỉ số chính được thu thập gồm thời gian phản hồi theo phân vị P50, P90, P95, P99; tỷ lệ lỗi theo mã HTTP 2xx, 4xx, 429, 5xx; trạng thái connection pool HikariCP; và các chỉ số Resilience4j cho Circuit Breaker, Bulkhead và Retry.
 
-## 2. Bảo mật và phân quyền endpoint giám sát
+## 2. Bảo mật endpoint giám sát
 
-Để tránh lộ thông tin nội bộ hệ thống ra bên ngoài, endpoint `/actuator/**` được kiểm soát nghiêm ngặt bởi `MonitoringSecurityFilter`:
+`MonitoringSecurityFilter` kiểm soát toàn bộ đường dẫn dưới `/actuator/**`:
 
-1. **Endpoint công khai:**
-   - `/actuator/health` được mở công khai (không cần xác thực) phục vụ cho Docker, Kubernetes readiness/liveness probes.
-2. **Endpoint bị hạn chế (`/actuator/prometheus`, `/actuator/metrics`, ...):**
-   - Chỉ cho phép truy cập khi thỏa mãn một trong các điều kiện sau:
-     - **Địa chỉ IP nội bộ:** Đến từ `localhost` / `127.0.0.1` / `::1` (khi bật `monitoring.allow-local: true` ở môi trường dev).
-     - **Mã token bí mật (Header):** Gửi kèm header `X-Monitoring-Token: <MONITORING_SECRET_TOKEN>` hoặc header `Authorization: Bearer <MONITORING_SECRET_TOKEN>`.
-   - Các request không hợp lệ sẽ bị từ chối với mã **403 Forbidden** và body JSON chuẩn `ErrorResponse`.
-
-### Ví dụ lệnh gọi lấy metrics qua cURL:
+- `/actuator/health`, `/actuator/health/liveness` và `/actuator/health/readiness` mở công khai cho Docker và bộ cân bằng tải kiểm tra.
+- `/actuator/prometheus` và `/actuator/metrics` chỉ mở cho IP loopback khi bật `monitoring.allow-local: true` ở dev, hoặc request gửi kèm header `X-Monitoring-Token: <MONITORING_SECRET_TOKEN>` hay `Authorization: Bearer <MONITORING_SECRET_TOKEN>`. Trong Compose nhiều instance và profile `prod`, `monitoring.allow-local` tắt về `false`.
+- Request thiếu quyền nhận HTTP `403 Forbidden` theo cấu trúc JSON `ErrorResponse`.
 
 ```bash
-# Gọi qua Header X-Monitoring-Token
 curl -H "X-Monitoring-Token: monitoring-secret-token-32chars-ok" http://localhost:8080/actuator/prometheus
-
-# Hoặc gọi qua Header Authorization Bearer
 curl -H "Authorization: Bearer monitoring-secret-token-32chars-ok" http://localhost:8080/actuator/prometheus
 ```
 
----
+## 3. Các chỉ số và truy vấn PromQL
 
-## 3. Các chỉ số quan trọng và câu truy vấn PromQL
-
-### 3.1. Thời gian phản hồi (Latency / Response Time)
+### 3.1. Thời gian phản hồi HTTP
 
 | Chỉ số | Ý nghĩa |
 |---|---|
-| `http_server_requests_seconds_count` | Tổng số lượng request đã xử lý |
-| `http_server_requests_seconds_sum` | Tổng thời gian xử lý tích lũy (giây) |
+| `http_server_requests_seconds_count` | Tổng số request đã xử lý |
+| `http_server_requests_seconds_sum` | Tổng thời gian xử lý tích lũy theo giây |
 | `http_server_requests_seconds_max` | Thời gian phản hồi lớn nhất trong cửa sổ đo |
 | `http_server_requests_seconds_bucket` | Phân bố thời gian phản hồi theo các mốc SLA |
 
-**Các câu truy vấn PromQL mẫu:**
+P95 latency theo từng API:
 
-- **Thời gian phản hồi phân vị 95 (P95 Latency) theo từng API (giây):**
-  ```promql
-  histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[1m])) by (le, uri))
-  ```
-- **Thời gian phản hồi phân vị 99 (P99 Latency):**
-  ```promql
-  histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket[1m])) by (le))
-  ```
-- **Thời gian phản hồi trung bình (Average Latency):**
-  ```promql
-  sum(rate(http_server_requests_seconds_sum[1m])) / sum(rate(http_server_requests_seconds_count[1m]))
-  ```
-- **Lưu lượng truy vấn (Throughput / Requests Per Second - RPS):**
-  ```promql
-  sum(rate(http_server_requests_seconds_count[1m])) by (uri, method)
-  ```
+```promql
+histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[1m])))
+```
 
----
+P99 latency toàn dịch vụ:
 
-### 3.2. Tỷ lệ lỗi (Error Rate)
+```promql
+histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[1m])))
+```
 
-Hệ thống ghi nhận tag `status` (mã HTTP) và `outcome` (`SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR`).
+Throughput theo endpoint và method:
 
-**Các câu truy vấn PromQL mẫu:**
+```promql
+sum by (uri, method) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[1m]))
+```
 
-- **Tỷ lệ lỗi Server (5xx Error Rate - %):**
-  ```promql
-  (sum(rate(http_server_requests_seconds_count{status=~"5.."}[1m])) or vector(0))
-  /
-  sum(rate(http_server_requests_seconds_count[1m])) * 100
-  ```
-- **Tần suất request bị Rate Limit (HTTP 429):**
-  ```promql
-  sum(rate(http_server_requests_seconds_count{status="429"}[1m]))
-  ```
-- **Tỷ lệ lỗi tổng quát (4xx & 5xx - %):**
-  ```promql
-  sum(rate(http_server_requests_seconds_count{status=~"[45].."}[1m]))
-  /
-  sum(rate(http_server_requests_seconds_count[1m])) * 100
-  ```
+### 3.2. Tỷ lệ lỗi và giới hạn tần suất
 
----
+Hệ thống gắn tag `status` và `outcome` cho mỗi HTTP response.
 
-### 3.3. Tình trạng Database Connection Pool (HikariCP)
+Tỷ lệ lỗi 5xx tính theo phần trăm:
 
-Các chỉ số giúp phát hiện nguy cơ nghẽn kết nối cơ sở dữ liệu khi chịu tải cao:
+```promql
+(sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator.*"}[1m])) or vector(0))
+/
+sum(rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[1m])) * 100
+```
 
-| Metric Name | Mô tả |
+Tần suất request bị chặn bởi throttling hoặc auth rate limit với HTTP 429:
+
+```promql
+sum by (uri) (rate(http_server_requests_seconds_count{status="429"}[1m]))
+```
+
+Tần suất request bị shed tải hoặc fail-fast với HTTP 503:
+
+```promql
+sum by (uri) (rate(http_server_requests_seconds_count{status="503"}[1m]))
+```
+
+### 3.3. Connection pool HikariCP
+
+| Chỉ số | Mô tả |
 |---|---|
-| `hikaricp_connections_active` | Số kết nối đang thực thi truy vấn |
-| `hikaricp_connections_idle` | Số kết nối rảnh sẵn sàng phục vụ |
-| `hikaricp_connections_pending` | Số luồng (threads) đang phải chờ mượn kết nối từ pool |
-| `hikaricp_connections_timeout_total` | Tổng số lần xảy ra timeout khi chờ kết nối |
+| `hikaricp_connections_active` | Số kết nối đang chạy truy vấn |
+| `hikaricp_connections_idle` | Số kết nối rảnh trong pool |
+| `hikaricp_connections_pending` | Số luồng đang chờ mượn kết nối |
+| `hikaricp_connections_timeout_total` | Tổng số lần timeout khi chờ kết nối |
 | `hikaricp_connections_acquire_seconds_max` | Thời gian chờ mượn kết nối lâu nhất |
 
-**Các câu truy vấn PromQL mẫu:**
+Tỷ lệ dùng connection pool tính theo phần trăm:
 
-- **Tỷ lệ sử dụng connection pool (% Utilization):**
-  ```promql
-  hikaricp_connections_active / (hikaricp_connections_active + hikaricp_connections_idle) * 100
-  ```
-- **Cảnh báo nghẽn Connection Pool (Pending Threads > 0):**
-  ```promql
-  hikaricp_connections_pending > 0
-  ```
+```promql
+hikaricp_connections_active / (hikaricp_connections_active + hikaricp_connections_idle) * 100
+```
 
----
+### 3.4. Resilience4j: Circuit Breaker, Bulkhead và Retry
 
-## 4. Cấu hình tích hợp Prometheus Server
+| Chỉ số | Mô tả |
+|---|---|
+| `resilience4j_circuitbreaker_state` | Trạng thái hiện tại `closed`, `open` hoặc `half_open` bằng `1` |
+| `resilience4j_circuitbreaker_calls_seconds_count` | Số lượt gọi qua Circuit Breaker theo `kind` |
+| `resilience4j_bulkhead_available_concurrent_calls` | Số permit còn trống của khoang `bcrypt` và `diagramWrite` |
+| `resilience4j_bulkhead_max_allowed_concurrent_calls` | Giới hạn permit tối đa của mỗi khoang |
+| `resilience4j_retry_calls_total` | Tổng số lượt chạy qua Retry theo kết quả |
 
-Khi tích hợp với Prometheus Server bên ngoài hoặc trong file `prometheus.yml` của Docker Compose, cấu hình `scrape_configs` như sau:
+Theo dõi chuyển trạng thái Circuit Breaker khi chạy Chaos Test:
+
+```promql
+resilience4j_circuitbreaker_state{state=~"closed|open|half_open"}
+```
+
+Theo dõi độ bão hòa của khoang Bulkhead:
+
+```promql
+resilience4j_bulkhead_available_concurrent_calls
+```
+
+## 4. Cấu hình scrape trong Prometheus
+
+File mẫu đang dùng trong `deploy/multi-instance/monitoring/prometheus.yml`:
 
 ```yaml
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
 scrape_configs:
-  - job_name: 'diagramio-api'
-    metrics_path: '/actuator/prometheus'
-    scrape_interval: 5s
-    # Gửi kèm token bảo mật để qua lớp kiểm soát MonitoringSecurityFilter
-    params:
-      format: ['prometheus']
+  - job_name: diagramio-backend
+    metrics_path: /actuator/prometheus
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/monitoring_token
     static_configs:
-      - targets: ['diagramio-app:8080']
-    http_headers:
-      X-Monitoring-Token: "monitoring-secret-token-32chars-ok"
+      - targets:
+          - backend1:8080
+          - backend2:8080
+        labels:
+          service: diagramio
 ```
