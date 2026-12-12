@@ -16,7 +16,7 @@ def static_checks():
     for forbidden in ("$request'", "$request ", "$request_uri", "$args", "$http_", "$cookie_"):
         assert forbidden not in fmt
     assert "error_log /dev/stderr warn;" in config
-    assert re.search(r'location ~\* "\^/api/v1/shares.*?error_log /dev/null;',config,re.S)
+    assert re.search(r'location ~ "\^/api/v1/\(\?i:shares\).*?error_log /dev/null;',config,re.S)
     assert "include /etc/nginx/proxy-common.conf" not in config
     assert config.count("proxy_pass http://diagram_backends;") == 2
     assert "proxy_pass http://diagram_backends;" in proxy

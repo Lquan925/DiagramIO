@@ -41,6 +41,25 @@ x-backend: &backend
       condition: service_healthy
 
 services:
+  redis-queue:
+    image: redis:7.4.2-alpine
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/usr/local/bin/start-queue.sh']
+    secrets: [redis_queue_password]
+    volumes:
+      - redis_queue_data:/data
+      - ./redis-queue.conf:/usr/local/etc/redis/queue.conf:ro
+      - ./redis-queue-start.sh:/usr/local/bin/start-queue.sh:ro
+    networks: [private]
+    cpus: ${REDIS_QUEUE_CPUS:-0.50}
+    mem_limit: ${REDIS_QUEUE_MEMORY:-512m}
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH=$$(cat /run/secrets/redis_queue_password) redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
@@ -90,8 +109,13 @@ services:
       retries: 5
       start_period: 10s
 
+secrets:
+  redis_queue_password:
+    file: ${REDIS_QUEUE_PASSWORD_FILE:?Set absolute path to private 64-character hex Redis password file}
+
 volumes:
   postgres_data:
+  redis_queue_data:
 networks:
   edge: {}
   private:
