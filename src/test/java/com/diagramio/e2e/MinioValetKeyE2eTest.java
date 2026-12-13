@@ -6,10 +6,12 @@ import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.export.DiagramObjectStorage;
 import com.diagramio.domain.export.ExportArtifact;
+import com.diagramio.domain.export.ExportContent;
 import com.diagramio.domain.export.ExportFailure;
 import com.diagramio.domain.export.ExportFormat;
 import com.diagramio.domain.export.ExportJob;
 import com.diagramio.domain.export.ExportJobRepository;
+import com.diagramio.domain.export.ExportLease;
 import com.diagramio.domain.export.ExportRenderer;
 import com.diagramio.domain.export.ExportSnapshot;
 import com.diagramio.domain.export.ExportStorage;
@@ -181,14 +183,27 @@ class MinioValetKeyE2eTest extends E2eTestBase {
 
         UUID failedId = UUID.randomUUID();
         exportJobRepository.insert(ExportJob.pending(failedId, diagramId, null, ExportFormat.SVG,
-                UUID.randomUUID(), now).start(now.plusSeconds(1)).fail(ExportFailure.RENDER_FAILED, now.plusSeconds(2)));
+                UUID.randomUUID(), now));
+        ExportJob claimedFail = exportJobRepository.claim(failedId, UUID.randomUUID(), Duration.ofSeconds(30), 3)
+                .orElseThrow();
+        assertThat(exportJobRepository.fail(failedId, claimedFail.activeLease(), ExportFailure.RENDER_FAILED)).isTrue();
 
         UUID completedId = UUID.randomUUID();
         ExportSnapshot snapshot = new ExportSnapshot(UUID.randomUUID(), diagramId, 2, "My Diagram",
                 DiagramData.of(dataWith("export-node").toString()), now);
-        ExportArtifact stored = exportStorage.store(completedId, exportRenderer.render(snapshot, ExportFormat.JSON));
         exportJobRepository.insert(ExportJob.pending(completedId, diagramId, null, ExportFormat.JSON,
-                snapshot.snapshotId(), now).start(now.plusSeconds(1)).complete(stored, now.plusSeconds(2)));
+                snapshot.snapshotId(), now));
+        ExportJob claimedCompleted = exportJobRepository.claim(completedId, UUID.randomUUID(),
+                Duration.ofSeconds(30), 3).orElseThrow();
+        ExportContent rendered = exportRenderer.render(snapshot, ExportFormat.JSON);
+        ExportArtifact stored = exportStorage.store(completedId, claimedCompleted.activeLease(), rendered);
+        assertThat(stored.objectKey()).isEqualTo("exports/" + completedId + "/1/result.json");
+        assertThat(exportJobRepository.complete(completedId, claimedCompleted.activeLease(), stored)).isTrue();
+
+        // Attempt 2 produces a separate immutable key and never overwrites attempt 1.
+        ExportArtifact attempt2Artifact = exportStorage.store(completedId, new ExportLease(UUID.randomUUID(), 2), rendered);
+        assertThat(attempt2Artifact.objectKey()).isEqualTo("exports/" + completedId + "/2/result.json");
+        assertThat(attempt2Artifact.objectKey()).isNotEqualTo(stored.objectKey());
 
         // Non-completed and failed jobs do not include downloadUrl.
         Res pendingRes = get(API + "/exports/" + pendingId).as(owner).send();

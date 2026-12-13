@@ -150,10 +150,10 @@ class ExportControllerTest {
 
     @Test
     void exportJobEndpointReturnsStatusWithoutLeakingObjectKey() throws Exception {
-        ExportArtifact artifact = new ExportArtifact("exports/" + JOB_ID + ".png", "image/png", 2048L);
-        ExportJob completed = ExportJob.pending(JOB_ID, DIAGRAM_ID, USER_ID, ExportFormat.PNG, UUID.randomUUID(), NOW)
-                .start(NOW.plusSeconds(1))
-                .complete(artifact, NOW.plusSeconds(2));
+        ExportArtifact artifact = new ExportArtifact("exports/" + JOB_ID + "/1/result.png", "image/png", 2048L);
+        ExportJob claimed = ExportJob.pending(JOB_ID, DIAGRAM_ID, USER_ID, ExportFormat.PNG, UUID.randomUUID(), NOW)
+                .claim(UUID.randomUUID(), NOW.plusSeconds(1), java.time.Duration.ofSeconds(30), 3);
+        ExportJob completed = claimed.complete(claimed.activeLease(), artifact, NOW.plusSeconds(2));
         PresignedDownload download = new PresignedDownload(
                 "http://localhost:9000/diagramio-exports/exports/" + JOB_ID + ".png?sig=ok",
                 NOW.plusSeconds(60), "image/png", 2048L);
@@ -173,9 +173,9 @@ class ExportControllerTest {
 
     @Test
     void exportJobEndpointHandlesPendingFailedUnauthorizedForbiddenAndNotFound() throws Exception {
-        ExportJob failed = ExportJob.pending(JOB_ID, DIAGRAM_ID, USER_ID, ExportFormat.JSON, UUID.randomUUID(), NOW)
-                .start(NOW.plusSeconds(1))
-                .fail(ExportFailure.RENDER_FAILED, NOW.plusSeconds(2));
+        ExportJob claimed = ExportJob.pending(JOB_ID, DIAGRAM_ID, USER_ID, ExportFormat.JSON, UUID.randomUUID(), NOW)
+                .claim(UUID.randomUUID(), NOW.plusSeconds(1), java.time.Duration.ofSeconds(30), 3);
+        ExportJob failed = claimed.fail(claimed.activeLease(), ExportFailure.RENDER_FAILED, NOW.plusSeconds(2));
         when(exportQueryService.getExportJob(eq(JOB_ID), any()))
                 .thenReturn(new ExportJobResult(failed, null, null));
 

@@ -54,10 +54,10 @@ class ExportQueryServiceTest {
 
     @Test
     void returnsPresignedDownloadWhenJobCompletedAndCallerAuthorized() {
-        ExportArtifact artifact = new ExportArtifact("exports/" + JOB_ID + ".png", "image/png", 1024L);
-        ExportJob completed = ExportJob.pending(JOB_ID, DIAGRAM_ID, OWNER_ID, ExportFormat.PNG, UUID.randomUUID(), NOW)
-                .start(NOW.plusSeconds(1))
-                .complete(artifact, NOW.plusSeconds(2));
+        ExportArtifact artifact = new ExportArtifact("exports/" + JOB_ID + "/1/result.png", "image/png", 1024L);
+        ExportJob claimed = ExportJob.pending(JOB_ID, DIAGRAM_ID, OWNER_ID, ExportFormat.PNG, UUID.randomUUID(), NOW)
+                .claim(UUID.randomUUID(), NOW.plusSeconds(1), Duration.ofSeconds(30), 3);
+        ExportJob completed = claimed.complete(claimed.activeLease(), artifact, NOW.plusSeconds(2));
         Diagram diagram = new Diagram(DIAGRAM_ID, "Checkout Flow", DiagramType.UML, DiagramData.EMPTY,
                 1, false, OWNER_ID, OWNER_ID, NOW, NOW);
         PresignedDownload presigned = new PresignedDownload(
@@ -89,7 +89,8 @@ class ExportQueryServiceTest {
         assertThat(pendingResult.download()).isNull();
         assertThat(pendingResult.expiresInSeconds()).isNull();
 
-        ExportJob failed = pending.start(NOW).fail(ExportFailure.RENDER_FAILED, NOW);
+        ExportJob active = pending.claim(UUID.randomUUID(), NOW, Duration.ofSeconds(30), 3);
+        ExportJob failed = active.fail(active.activeLease(), ExportFailure.RENDER_FAILED, NOW);
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(failed));
         ExportJobResult failedResult = service.getExportJob(JOB_ID, Caller.anonymous());
         assertThat(failedResult.job().failure()).isEqualTo(ExportFailure.RENDER_FAILED);
@@ -100,8 +101,10 @@ class ExportQueryServiceTest {
 
     @Test
     void enforcesPermissionsAndReturnsNotFoundForDeletedDiagramOrMissingJob() {
-        ExportJob completed = ExportJob.pending(JOB_ID, DIAGRAM_ID, OWNER_ID, ExportFormat.JSON, UUID.randomUUID(), NOW)
-                .start(NOW).complete(new ExportArtifact("exports/x.json", "application/json", 10), NOW);
+        ExportJob active = ExportJob.pending(JOB_ID, DIAGRAM_ID, OWNER_ID, ExportFormat.JSON, UUID.randomUUID(), NOW)
+                .claim(UUID.randomUUID(), NOW, Duration.ofSeconds(30), 3);
+        ExportJob completed = active.complete(active.activeLease(),
+                new ExportArtifact("exports/x/1/result.json", "application/json", 10), NOW);
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(completed));
 
         Diagram privateDiagram = new Diagram(DIAGRAM_ID, "Private", DiagramType.UML, DiagramData.EMPTY,

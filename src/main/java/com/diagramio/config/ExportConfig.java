@@ -50,8 +50,8 @@ public class ExportConfig {
 
     @Bean
     @ConditionalOnMissingBean(ExportJobRepository.class)
-    public ExportJobRepository exportJobRepository() {
-        return new InMemoryExportJobRepository();
+    public ExportJobRepository exportJobRepository(Clock clock) {
+        return new InMemoryExportJobRepository(clock);
     }
 
     @Bean

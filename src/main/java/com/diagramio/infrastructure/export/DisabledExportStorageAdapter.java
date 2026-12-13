@@ -4,6 +4,7 @@ import com.diagramio.domain.exception.StorageUnavailableException;
 import com.diagramio.domain.export.DiagramObjectStorage;
 import com.diagramio.domain.export.ExportArtifact;
 import com.diagramio.domain.export.ExportContent;
+import com.diagramio.domain.export.ExportLease;
 import com.diagramio.domain.export.ExportStorage;
 import com.diagramio.domain.export.PresignedDownload;
 import java.time.Duration;
@@ -14,7 +15,7 @@ import java.util.UUID;
 public class DisabledExportStorageAdapter implements ExportStorage, DiagramObjectStorage {
 
     @Override
-    public ExportArtifact store(UUID jobId, ExportContent content) {
+    public ExportArtifact store(UUID jobId, ExportLease owner, ExportContent content) {
         throw new StorageUnavailableException("Object storage is disabled");
     }
 

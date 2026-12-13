@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.diagramio.domain.exception.StorageUnavailableException;
 import com.diagramio.domain.export.ExportArtifact;
 import com.diagramio.domain.export.ExportContent;
+import com.diagramio.domain.export.ExportLease;
 import io.minio.BucketExistsArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MakeBucketArgs;
@@ -64,8 +65,10 @@ class MinioExportStorageAdapterTest {
     }
 
     @Test
-    void createsBucketOnceAndStoresArtifactIdempotently() throws Exception {
+    void createsBucketOnceAndStoresAttemptScopedArtifactsIdempotently() throws Exception {
         UUID jobId = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        ExportLease attempt1 = new ExportLease(UUID.randomUUID(), 1);
+        ExportLease attempt2 = new ExportLease(UUID.randomUUID(), 2);
         ExportContent content = new ExportContent("{\"ok\":true}".getBytes(StandardCharsets.UTF_8), "application/json");
         ErrorResponse missing = mock(ErrorResponse.class);
         when(missing.code()).thenReturn("NoSuchKey");
@@ -79,15 +82,19 @@ class MinioExportStorageAdapterTest {
         when(internalClient.bucketExists(any(BucketExistsArgs.class))).thenReturn(false);
         when(internalClient.statObject(any(StatObjectArgs.class)))
                 .thenThrow(notFoundEx)
-                .thenReturn(existingStat);
+                .thenReturn(existingStat)
+                .thenThrow(notFoundEx);
 
-        ExportArtifact first = adapter.store(jobId, content);
-        ExportArtifact second = adapter.store(jobId, content);
+        ExportArtifact first = adapter.store(jobId, attempt1, content);
+        ExportArtifact retrySameAttempt = adapter.store(jobId, attempt1, content);
+        ExportArtifact nextAttempt = adapter.store(jobId, attempt2, content);
 
-        assertThat(first.objectKey()).isEqualTo("exports/" + jobId + ".json");
-        assertThat(second).isEqualTo(first);
+        assertThat(first.objectKey()).isEqualTo("exports/" + jobId + "/1/result.json");
+        assertThat(retrySameAttempt).isEqualTo(first);
+        assertThat(nextAttempt.objectKey()).isEqualTo("exports/" + jobId + "/2/result.json");
+        assertThat(nextAttempt.objectKey()).isNotEqualTo(first.objectKey());
         verify(internalClient, times(1)).makeBucket(any(MakeBucketArgs.class));
-        verify(internalClient, times(1)).putObject(any(PutObjectArgs.class));
+        verify(internalClient, times(2)).putObject(any(PutObjectArgs.class));
     }
 
     @Test
@@ -149,7 +156,7 @@ class MinioExportStorageAdapterTest {
         ExportArtifact artifact = new ExportArtifact("k", "application/json", 2);
 
         assertThatThrownBy(() -> disabled.findArtifact("k")).isInstanceOf(StorageUnavailableException.class);
-        assertThatThrownBy(() -> disabled.store(UUID.randomUUID(), content))
+        assertThatThrownBy(() -> disabled.store(UUID.randomUUID(), new ExportLease(UUID.randomUUID(), 1), content))
                 .isInstanceOf(StorageUnavailableException.class);
         assertThatThrownBy(() -> disabled.storeIfAbsent("k", content)).isInstanceOf(StorageUnavailableException.class);
         assertThatThrownBy(() -> disabled.presignGet(artifact, "a.json", Duration.ofSeconds(60)))

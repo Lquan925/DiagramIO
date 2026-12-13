@@ -4,6 +4,7 @@ import com.diagramio.domain.exception.StorageUnavailableException;
 import com.diagramio.domain.export.DiagramObjectStorage;
 import com.diagramio.domain.export.ExportArtifact;
 import com.diagramio.domain.export.ExportContent;
+import com.diagramio.domain.export.ExportLease;
 import com.diagramio.domain.export.ExportStorage;
 import com.diagramio.domain.export.PresignedDownload;
 import io.minio.BucketExistsArgs;
@@ -72,11 +73,12 @@ public class MinioExportStorageAdapter implements ExportStorage, DiagramObjectSt
     }
 
     @Override
-    public ExportArtifact store(UUID jobId, ExportContent content) {
+    public ExportArtifact store(UUID jobId, ExportLease owner, ExportContent content) {
         Objects.requireNonNull(jobId, "jobId");
+        Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(content, "content");
         String ext = extensionFor(content.contentType());
-        return storeIfAbsent("exports/" + jobId + "." + ext, content);
+        return storeIfAbsent("exports/" + jobId + "/" + owner.attempt() + "/result." + ext, content);
     }
 
     @Override
