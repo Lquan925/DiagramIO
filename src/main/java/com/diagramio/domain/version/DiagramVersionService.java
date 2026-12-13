@@ -79,11 +79,15 @@ public class DiagramVersionService {
      * Sao lưu trạng thái hiện tại thành một snapshot, rồi chép dữ liệu của phiên bản được chọn
      * vào sơ đồ. Cả hai bước nằm trong cùng một transaction. Version của sơ đồ được tầng
      * persistence (@Version) kiểm tra và tăng lên 1, giống luồng cập nhật sơ đồ.
+     * expectedVersion được so sau khi khóa dòng và kiểm tra quyền, trước khi tạo backup.
      */
-    public RestoreResult restore(UUID diagramId, UUID versionId, Caller caller) {
+    public RestoreResult restore(UUID diagramId, UUID versionId, int expectedVersion, Caller caller) {
         return transactionRunner.inTransaction(() -> {
             versionRepository.lockDiagram(diagramId);
             Diagram diagram = access.require(diagramId, caller, Permission.EDIT);
+            if (expectedVersion != diagram.getVersion()) {
+                throw new OptimisticLockConflictException(diagramId, expectedVersion, diagram.getVersion());
+            }
             DiagramVersion target = findVersion(diagramId, versionId);
 
             DiagramVersion backup = snapshot(diagram,

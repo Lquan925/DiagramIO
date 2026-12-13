@@ -38,6 +38,12 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -56,6 +62,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Sai email hoặc mật khẩu
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Quá số lượng yêu cầu cho phép (Rate limit)
       security: []
       summary: "Đăng nhập bằng email/mật khẩu, cấp access token và refresh token"
       tags:
@@ -70,6 +82,12 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "204":
           description: Đã thu hồi refresh token
         "400":
@@ -99,6 +117,12 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -117,6 +141,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: "Refresh token sai, hết hạn hoặc đã dùng"
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Quá số lượng yêu cầu cho phép (Rate limit)
       security: []
       summary: Đổi refresh token lấy cặp token mới (token cũ bị thu hồi)
       tags:
@@ -131,6 +161,12 @@ paths:
               $ref: "#/components/schemas/RegisterRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -150,14 +186,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Email hoặc username đã tồn tại
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Quá số lượng yêu cầu cho phép (Rate limit)
       security: []
       summary: Đăng ký tài khoản mới
       tags:
       - Auth
   /api/v1/diagrams:
     get:
-      description: "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đ\
-        a 100)."
+      description: "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size tối đ\
+        a 100. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor\
+        \ hay cursor để bỏ qua chi phí đếm tổng."
       operationId: getMyDiagrams
       parameters:
       - description: Tìm theo tên (không phân biệt hoa thường)
@@ -172,13 +215,13 @@ paths:
         required: false
         schema:
           type: string
-      - in: query
+      - description: Chỉ số trang từ 0 ở chế độ offset
+        in: query
         name: page
         required: false
         schema:
           type: integer
           format: int32
-          default: 0
       - in: query
         name: size
         required: false
@@ -186,12 +229,25 @@ paths:
           type: integer
           format: int32
           default: 20
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
+          \ trang đầu chế độ cursor"
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
+        in: query
+        name: pagination
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/PageResponseDiagramSummaryResponse"
+                $ref: "#/components/schemas/DiagramPageResponse"
           description: Một trang danh sách sơ đồ (không kèm data)
         "400":
           content:
@@ -221,6 +277,12 @@ paths:
               $ref: "#/components/schemas/CreateDiagramRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -246,16 +308,17 @@ paths:
       - Diagrams
   /api/v1/diagrams/public:
     get:
-      description: Không cần đăng nhập.
+      description: "Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset\
+        \ cursor qua pagination=cursor hay cursor."
       operationId: getPublicDiagrams
       parameters:
-      - in: query
+      - description: Chỉ số trang từ 0 ở chế độ offset
+        in: query
         name: page
         required: false
         schema:
           type: integer
           format: int32
-          default: 0
       - in: query
         name: size
         required: false
@@ -263,12 +326,25 @@ paths:
           type: integer
           format: int32
           default: 20
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
+          \ trang đầu chế độ cursor"
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: "Chế độ phân trang: offset mặc định hoặc cursor"
+        in: query
+        name: pagination
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/PageResponseDiagramSummaryResponse"
+                $ref: "#/components/schemas/DiagramPageResponse"
           description: Một trang danh sách sơ đồ công khai (không kèm data)
         "400":
           content:
@@ -393,6 +469,12 @@ paths:
               $ref: "#/components/schemas/UpdateDiagramRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -530,6 +612,12 @@ paths:
               $ref: "#/components/schemas/CreateShareRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -633,6 +721,12 @@ paths:
               $ref: "#/components/schemas/UpdateShareRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -744,6 +838,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateVersionRequest"
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -832,7 +932,7 @@ paths:
   /api/v1/diagrams/{id}/versions/{version_id}/restore:
     post:
       description: Owner hoặc editor. Trạng thái hiện tại được tự động lưu thành một
-        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1.
+        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1. Body bắt buộc expectedVersion từ GET diagram; lệch version trả 409 và không ghi dữ liệu.
       operationId: restore
       parameters:
       - in: path
@@ -847,7 +947,25 @@ paths:
         schema:
           type: string
           format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreVersionRequest"
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "400":
+          description: Body thiếu hoặc expectedVersion không phải số nguyên không âm
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -877,7 +995,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: "Sơ đồ vừa bị người khác cập nhật, thử lại"
+          description: "expectedVersion lệch version hiện tại; tải lại sơ đồ trước khi thử lại"
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
@@ -956,6 +1074,11 @@ paths:
       - Users
   /api/v1/users/me/password:
     patch:
+      description: Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên mọi
+        phiên đăng nhập trong cùng một transaction. Refresh token cũ trả 401 khi làm mới;
+        đăng nhập bằng mật khẩu mới để nhận token mới. Access token đã cấp vẫn có hiệu
+        lực đến khi hết hạn. Mật khẩu cũ sai hoặc dữ liệu không hợp lệ không làm thay đổi
+        mật khẩu hay thu hồi token.
       operationId: changePassword
       requestBody:
         content:
@@ -964,8 +1087,14 @@ paths:
               $ref: "#/components/schemas/ChangePasswordRequest"
         required: true
       responses:
+        "413":
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "204":
-          description: Đã đổi mật khẩu
+          description: Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản
         "400":
           content:
             '*/*':
@@ -1041,6 +1170,35 @@ components:
           description: "Version sơ đồ client đang thấy (không bắt buộc). Lệch với\
             \ hiện tại thì 409, tránh chụp nhầm nội dung người khác vừa sửa"
           example: 6
+    DiagramPageResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiagramSummaryResponse"
+        hasNext:
+          type: boolean
+          description: Còn trang tiếp theo hay không ở chế độ cursor
+        nextCursor:
+          type: string
+          description: "Con trỏ cho trang tiếp theo, bỏ qua ở trang cuối ở chế độ\
+            \ cursor"
+        page:
+          type: integer
+          format: int32
+          description: Chỉ số trang hiện tại ở chế độ offset
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+          description: Tổng số phần tử ở chế độ offset
+        totalPages:
+          type: integer
+          format: int32
+          description: Tổng số trang ở chế độ offset
     DiagramResponse:
       type: object
       properties:
@@ -1226,6 +1384,17 @@ components:
           type: string
           maxLength: 50
           minLength: 0
+    RestoreVersionRequest:
+      type: object
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 5
+          description: Version hiện tại từ GET diagram, không phải versionNumber của snapshot
     RestoreVersionResponse:
       type: object
       properties:

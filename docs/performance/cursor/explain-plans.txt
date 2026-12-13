@@ -1,0 +1,1133 @@
+
+=== offset_with_count / owner_first_page ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=1393.26..1393.31 rows=20 width=92) (actual time=2.711..2.713 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=258
+  ->  Nested Loop Left Join  (cost=1384.63..1392.83 rows=20 width=92) (actual time=2.692..2.697 rows=20 loops=1)
+        Buffers: shared hit=258
+        ->  Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.672..2.672 rows=1 loops=1)
+              Buffers: shared hit=254
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.041..1.693 rows=20000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=254
+        ->  Limit  (cost=0.42..8.19 rows=20 width=84) (actual time=0.017..0.021 rows=20 loops=1)
+              Buffers: shared hit=4
+              ->  Index Scan using idx_diagrams_owner_updated_id on diagrams diagrams_1  (cost=0.42..7692.37 rows=19790 width=84) (actual time=0.017..0.019 rows=20 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.204 ms
+Execution Time: 2.760 ms
+
+=== offset_no_count / owner_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=0.42..8.58 rows=21 width=84) (actual time=0.034..0.038 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..7692.37 rows=19790 width=84) (actual time=0.033..0.035 rows=21 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.112 ms
+Execution Time: 0.085 ms
+
+=== cursor_has_next / owner_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..8.58 rows=21 width=84) (actual time=0.010..0.013 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..7692.37 rows=19790 width=84) (actual time=0.009..0.012 rows=21 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.057 ms
+Execution Time: 0.023 ms
+
+=== count_only / owner_first_page ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid;
+Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.113..2.113 rows=1 loops=1)
+  Buffers: shared hit=254
+  ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.009..1.169 rows=20000 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Heap Fetches: 0
+        Buffers: shared hit=254
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.077 ms
+Execution Time: 2.125 ms
+
+=== offset_with_count / owner_deep_page_10k ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 10000
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=5280.05..5280.10 rows=20 width=92) (actual time=4.552..4.554 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=821
+  ->  Nested Loop Left Join  (cost=5271.42..5279.62 rows=20 width=92) (actual time=4.460..4.468 rows=20 loops=1)
+        Buffers: shared hit=821
+        ->  Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.503..2.504 rows=1 loops=1)
+              Buffers: shared hit=254
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.033..1.465 rows=20000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=254
+        ->  Limit  (cost=3887.21..3894.98 rows=20 width=84) (actual time=1.955..1.960 rows=20 loops=1)
+              Buffers: shared hit=567
+              ->  Index Scan using idx_diagrams_owner_updated_id on diagrams diagrams_1  (cost=0.42..7692.37 rows=19790 width=84) (actual time=0.031..1.596 rows=10020 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Buffers: shared hit=567
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.322 ms
+Execution Time: 4.706 ms
+
+=== offset_no_count / owner_deep_page_10k ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 10000;
+Limit  (cost=3887.21..3895.37 rows=21 width=84) (actual time=1.547..1.550 rows=21 loops=1)
+  Buffers: shared hit=567
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..7692.37 rows=19790 width=84) (actual time=0.008..1.242 rows=10021 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Buffers: shared hit=567
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.093 ms
+Execution Time: 1.566 ms
+
+=== cursor_has_next / owner_deep_page_10k ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid) AND (updated_at, id) < (timestamptz '2026-11-24T00:33:20Z', 'b7a78274-1f66-7201-b548-80c925faec4b'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..53.26 rows=21 width=84) (actual time=0.011..0.016 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..4821.69 rows=1916 width=84) (actual time=0.011..0.014 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-11-24 07:33:20+07'::timestamp with time zone, 'b7a78274-1f66-7201-b548-80c925faec4b'::uuid)))
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.054 ms
+Execution Time: 0.028 ms
+
+=== count_only / owner_deep_page_10k ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid;
+Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.005..2.005 rows=1 loops=1)
+  Buffers: shared hit=254
+  ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.007..1.118 rows=20000 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Heap Fetches: 0
+        Buffers: shared hit=254
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.062 ms
+Execution Time: 2.011 ms
+
+=== offset_with_count / owner_deep_page_19k ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 19000
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=5733.88..5733.93 rows=20 width=92) (actual time=16.824..16.826 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1893
+  ->  Nested Loop Left Join  (cost=5732.98..5733.45 rows=20 width=92) (actual time=16.807..16.813 rows=20 loops=1)
+        Buffers: shared hit=1893
+        ->  Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.041..2.041 rows=1 loops=1)
+              Buffers: shared hit=254
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.015..1.147 rows=20000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=254
+        ->  Limit  (cost=4348.76..4348.81 rows=20 width=84) (actual time=14.763..14.766 rows=20 loops=1)
+              Buffers: shared hit=1639
+              ->  Sort  (cost=4301.26..4350.74 rows=19790 width=84) (actual time=13.339..14.132 rows=19020 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 3398kB
+                    Buffers: shared hit=1639
+                    ->  Seq Scan on diagrams diagrams_1  (cost=0.00..2889.00 rows=19790 width=84) (actual time=0.005..7.691 rows=20000 loops=1)
+                          Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                          Rows Removed by Filter: 80000
+                          Buffers: shared hit=1639
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.200 ms
+Execution Time: 17.091 ms
+
+=== offset_no_count / owner_deep_page_19k ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 19000;
+Limit  (cost=4348.76..4348.81 rows=21 width=84) (actual time=59.516..59.521 rows=21 loops=1)
+  Buffers: shared hit=1639
+  ->  Sort  (cost=4301.26..4350.74 rows=19790 width=84) (actual time=53.242..57.353 rows=19021 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 3398kB
+        Buffers: shared hit=1639
+        ->  Seq Scan on diagrams  (cost=0.00..2889.00 rows=19790 width=84) (actual time=0.007..27.288 rows=20000 loops=1)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Rows Removed by Filter: 80000
+              Buffers: shared hit=1639
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.137 ms
+Execution Time: 60.168 ms
+
+=== cursor_has_next / owner_deep_page_19k ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid) AND (updated_at, id) < (timestamptz '2026-11-24T00:03:20Z', 'aa68c75c-4a77-c87f-97fb-686b2f068676'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..79.26 rows=21 width=84) (actual time=0.010..0.014 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..721.29 rows=192 width=84) (actual time=0.010..0.012 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-11-24 07:03:20+07'::timestamp with time zone, 'aa68c75c-4a77-c87f-97fb-686b2f068676'::uuid)))
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.057 ms
+Execution Time: 0.026 ms
+
+=== count_only / owner_deep_page_19k ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid;
+Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.317..2.318 rows=1 loops=1)
+  Buffers: shared hit=254
+  ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.014..1.317 rows=20000 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Heap Fetches: 0
+        Buffers: shared hit=254
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.097 ms
+Execution Time: 2.330 ms
+
+=== offset_with_count / owner_empty_page ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 20000
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=5735.01..5735.01 rows=1 width=92) (actual time=20.847..20.848 rows=1 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=1893
+  ->  Nested Loop Left Join  (cost=5734.95..5735.00 rows=1 width=92) (actual time=20.823..20.824 rows=1 loops=1)
+        Buffers: shared hit=1893
+        ->  Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.631..2.632 rows=1 loops=1)
+              Buffers: shared hit=254
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.069..1.598 rows=20000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=254
+        ->  Limit  (cost=4350.74..4350.74 rows=1 width=84) (actual time=18.187..18.187 rows=0 loops=1)
+              Buffers: shared hit=1639
+              ->  Sort  (cost=4301.26..4350.74 rows=19790 width=84) (actual time=16.507..17.554 rows=20000 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 3398kB
+                    Buffers: shared hit=1639
+                    ->  Seq Scan on diagrams diagrams_1  (cost=0.00..2889.00 rows=19790 width=84) (actual time=0.006..9.034 rows=20000 loops=1)
+                          Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                          Rows Removed by Filter: 80000
+                          Buffers: shared hit=1639
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.643 ms
+Execution Time: 21.264 ms
+
+=== offset_no_count / owner_empty_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 20000;
+Limit  (cost=4350.74..4350.74 rows=1 width=84) (actual time=12.900..12.900 rows=0 loops=1)
+  Buffers: shared hit=1639
+  ->  Sort  (cost=4301.26..4350.74 rows=19790 width=84) (actual time=11.382..12.333 rows=20000 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 3398kB
+        Buffers: shared hit=1639
+        ->  Seq Scan on diagrams  (cost=0.00..2889.00 rows=19790 width=84) (actual time=0.003..6.411 rows=20000 loops=1)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Rows Removed by Filter: 80000
+              Buffers: shared hit=1639
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.075 ms
+Execution Time: 13.119 ms
+
+=== cursor_has_next / owner_empty_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid) AND (updated_at, id) < (timestamptz '2026-11-24T00:00Z', 'a87ff679-a2f3-e71d-9181-a67b7542122c'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..12.33 rows=2 width=84) (actual time=0.008..0.008 rows=0 loops=1)
+  Buffers: shared hit=3
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..12.33 rows=2 width=84) (actual time=0.007..0.007 rows=0 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-11-24 07:00:00+07'::timestamp with time zone, 'a87ff679-a2f3-e71d-9181-a67b7542122c'::uuid)))
+        Buffers: shared hit=3
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.036 ms
+Execution Time: 0.017 ms
+
+=== count_only / owner_empty_page ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid;
+Aggregate  (cost=1384.22..1384.23 rows=1 width=8) (actual time=2.378..2.378 rows=1 loops=1)
+  Buffers: shared hit=254
+  ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.42..1334.74 rows=19790 width=0) (actual time=0.009..1.321 rows=20000 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Heap Fetches: 0
+        Buffers: shared hit=254
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.080 ms
+Execution Time: 2.388 ms
+
+=== offset_with_count / public_first_page ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE is_public=true
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=547.83..547.88 rows=20 width=92) (actual time=1.013..1.014 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=97
+  ->  Nested Loop Left Join  (cost=540.04..547.40 rows=20 width=92) (actual time=1.001..1.008 rows=20 loops=1)
+        Buffers: shared hit=97
+        ->  Aggregate  (cost=539.76..539.77 rows=1 width=8) (actual time=0.990..0.990 rows=1 loops=1)
+              Buffers: shared hit=91
+              ->  Index Only Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..514.69 rows=10027 width=0) (actual time=0.020..0.543 rows=10000 loops=1)
+                    Heap Fetches: 0
+                    Buffers: shared hit=91
+        ->  Limit  (cost=0.29..7.22 rows=20 width=84) (actual time=0.010..0.015 rows=20 loops=1)
+              Buffers: shared hit=6
+              ->  Index Scan using idx_diagrams_public_updated_id on diagrams diagrams_1  (cost=0.29..3477.44 rows=10027 width=84) (actual time=0.010..0.013 rows=20 loops=1)
+                    Buffers: shared hit=6
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.117 ms
+Execution Time: 1.047 ms
+
+=== offset_no_count / public_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE is_public=true ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=0.29..7.57 rows=21 width=84) (actual time=0.007..0.011 rows=21 loops=1)
+  Buffers: shared hit=6
+  ->  Index Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..3477.44 rows=10027 width=84) (actual time=0.007..0.010 rows=21 loops=1)
+        Buffers: shared hit=6
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.023 ms
+Execution Time: 0.019 ms
+
+=== cursor_has_next / public_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (is_public=true)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.29..7.57 rows=21 width=84) (actual time=0.007..0.013 rows=21 loops=1)
+  Buffers: shared hit=6
+  ->  Index Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..3477.44 rows=10027 width=84) (actual time=0.007..0.010 rows=21 loops=1)
+        Buffers: shared hit=6
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.016 ms
+Execution Time: 0.019 ms
+
+=== count_only / public_first_page ===
+SELECT count(*) FROM diagrams WHERE is_public=true;
+Aggregate  (cost=539.76..539.77 rows=1 width=8) (actual time=1.195..1.195 rows=1 loops=1)
+  Buffers: shared hit=91
+  ->  Index Only Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..514.69 rows=10027 width=0) (actual time=0.006..0.663 rows=10000 loops=1)
+        Heap Fetches: 0
+        Buffers: shared hit=91
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.045 ms
+Execution Time: 1.204 ms
+
+=== offset_with_count / public_deep_page_5k ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE is_public=true
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 5000
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=2281.73..2281.78 rows=20 width=92) (actual time=1.761..1.762 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=961
+  ->  Nested Loop Left Join  (cost=2273.94..2281.29 rows=20 width=92) (actual time=1.750..1.756 rows=20 loops=1)
+        Buffers: shared hit=961
+        ->  Aggregate  (cost=539.76..539.77 rows=1 width=8) (actual time=0.969..0.969 rows=1 loops=1)
+              Buffers: shared hit=91
+              ->  Index Only Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..514.69 rows=10027 width=0) (actual time=0.011..0.524 rows=10000 loops=1)
+                    Heap Fetches: 0
+                    Buffers: shared hit=91
+        ->  Limit  (cost=1734.18..1741.12 rows=20 width=84) (actual time=0.780..0.784 rows=20 loops=1)
+              Buffers: shared hit=870
+              ->  Index Scan using idx_diagrams_public_updated_id on diagrams diagrams_1  (cost=0.29..3477.44 rows=10027 width=84) (actual time=0.005..0.629 rows=5020 loops=1)
+                    Buffers: shared hit=870
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.080 ms
+Execution Time: 1.789 ms
+
+=== offset_no_count / public_deep_page_5k ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE is_public=true ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 5000;
+Limit  (cost=1734.18..1741.46 rows=21 width=84) (actual time=1.006..1.011 rows=21 loops=1)
+  Buffers: shared hit=870
+  ->  Index Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..3477.44 rows=10027 width=84) (actual time=0.010..0.824 rows=5021 loops=1)
+        Buffers: shared hit=870
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.107 ms
+Execution Time: 1.027 ms
+
+=== cursor_has_next / public_deep_page_5k ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (is_public=true) AND (updated_at, id) < (timestamptz '2026-11-24T02:46:42Z', '3e53ae68-3f8e-8c84-221d-b763b30fe907'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.29..13.65 rows=21 width=84) (actual time=0.007..0.012 rows=21 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..3188.57 rows=5009 width=84) (actual time=0.007..0.011 rows=21 loops=1)
+        Index Cond: (ROW(updated_at, id) < ROW('2026-11-24 09:46:42+07'::timestamp with time zone, '3e53ae68-3f8e-8c84-221d-b763b30fe907'::uuid))
+        Buffers: shared hit=7
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.023 ms
+Execution Time: 0.020 ms
+
+=== count_only / public_deep_page_5k ===
+SELECT count(*) FROM diagrams WHERE is_public=true;
+Aggregate  (cost=539.76..539.77 rows=1 width=8) (actual time=1.309..1.309 rows=1 loops=1)
+  Buffers: shared hit=91
+  ->  Index Only Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.29..514.69 rows=10027 width=0) (actual time=0.020..0.749 rows=10000 loops=1)
+        Heap Fetches: 0
+        Buffers: shared hit=91
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.053 ms
+Execution Time: 1.317 ms
+
+=== offset_with_count / owner_type_first_page ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=773.51..773.56 rows=20 width=92) (actual time=1.495..1.496 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=156
+  ->  Nested Loop Left Join  (cost=758.26..773.08 rows=20 width=92) (actual time=1.482..1.487 rows=20 loops=1)
+        Buffers: shared hit=156
+        ->  Aggregate  (cost=757.84..757.85 rows=1 width=8) (actual time=1.467..1.467 rows=1 loops=1)
+              Buffers: shared hit=152
+              ->  Index Only Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..733.24 rows=9841 width=0) (actual time=0.010..0.989 rows=10000 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'UML'::text))
+                    Heap Fetches: 0
+                    Buffers: shared hit=152
+        ->  Limit  (cost=0.42..14.82 rows=20 width=84) (actual time=0.013..0.017 rows=20 loops=1)
+              Buffers: shared hit=4
+              ->  Index Scan using idx_diagrams_owner_type_updated_id on diagrams diagrams_1  (cost=0.42..7085.68 rows=9841 width=84) (actual time=0.013..0.015 rows=20 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                    Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.162 ms
+Execution Time: 1.532 ms
+
+=== offset_no_count / owner_type_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=0.42..15.54 rows=21 width=84) (actual time=0.048..0.058 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..7085.68 rows=9841 width=84) (actual time=0.047..0.054 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.492 ms
+Execution Time: 0.112 ms
+
+=== cursor_has_next / owner_type_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and diagram_type='UML')
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..15.54 rows=21 width=84) (actual time=0.011..0.015 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..7085.68 rows=9841 width=84) (actual time=0.011..0.013 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.036 ms
+Execution Time: 0.029 ms
+
+=== count_only / owner_type_first_page ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML';
+Aggregate  (cost=757.84..757.85 rows=1 width=8) (actual time=1.264..1.264 rows=1 loops=1)
+  Buffers: shared hit=152
+  ->  Index Only Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..733.24 rows=9841 width=0) (actual time=0.016..0.807 rows=10000 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'UML'::text))
+        Heap Fetches: 0
+        Buffers: shared hit=152
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.077 ms
+Execution Time: 1.281 ms
+
+=== offset_with_count / owner_type_deep_page_5k ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 5000
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=3847.83..3847.88 rows=20 width=92) (actual time=14.340..14.348 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=630
+  ->  Nested Loop Left Join  (cost=3846.93..3847.40 rows=20 width=92) (actual time=14.305..14.317 rows=20 loops=1)
+        Buffers: shared hit=630
+        ->  Aggregate  (cost=757.84..757.85 rows=1 width=8) (actual time=1.993..1.997 rows=1 loops=1)
+              Buffers: shared hit=152
+              ->  Index Only Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..733.24 rows=9841 width=0) (actual time=0.028..1.199 rows=10000 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'UML'::text))
+                    Heap Fetches: 0
+                    Buffers: shared hit=152
+        ->  Limit  (cost=3089.09..3089.14 rows=20 width=84) (actual time=12.305..12.311 rows=20 loops=1)
+              Buffers: shared hit=478
+              ->  Sort  (cost=3076.59..3101.19 rows=9841 width=84) (actual time=11.755..12.103 rows=5020 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 1791kB
+                    Buffers: shared hit=478
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=637.29..2423.90 rows=9841 width=84) (actual time=2.312..5.603 rows=10000 loops=1)
+                          Recheck Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                          Heap Blocks: exact=327
+                          Buffers: shared hit=478
+                          ->  Bitmap Index Scan on idx_diagrams_owner_type_updated_id  (cost=0.00..634.83 rows=9841 width=0) (actual time=2.168..2.168 rows=10000 loops=1)
+                                Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                                Buffers: shared hit=151
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.561 ms
+Execution Time: 14.880 ms
+
+=== offset_no_count / owner_type_deep_page_5k ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 5000;
+Limit  (cost=3089.09..3089.14 rows=21 width=84) (actual time=4.157..4.159 rows=21 loops=1)
+  Buffers: shared hit=478
+  ->  Sort  (cost=3076.59..3101.19 rows=9841 width=84) (actual time=3.824..4.009 rows=5021 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 1791kB
+        Buffers: shared hit=478
+        ->  Bitmap Heap Scan on diagrams  (cost=637.29..2423.90 rows=9841 width=84) (actual time=0.455..1.565 rows=10000 loops=1)
+              Recheck Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+              Heap Blocks: exact=327
+              Buffers: shared hit=478
+              ->  Bitmap Index Scan on idx_diagrams_owner_type_updated_id  (cost=0.00..634.83 rows=9841 width=0) (actual time=0.424..0.425 rows=10000 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                    Buffers: shared hit=151
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.074 ms
+Execution Time: 4.274 ms
+
+=== cursor_has_next / owner_type_deep_page_5k ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and diagram_type='UML') AND (updated_at, id) < (timestamptz '2026-11-24T00:33:20Z', 'b7a78274-1f66-7201-b548-80c925faec4b'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=0.42..65.11 rows=21 width=84) (actual time=0.008..0.012 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..2936.31 rows=953 width=84) (actual time=0.008..0.010 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text) AND (ROW(updated_at, id) < ROW('2026-11-24 07:33:20+07'::timestamp with time zone, 'b7a78274-1f66-7201-b548-80c925faec4b'::uuid)))
+        Buffers: shared hit=4
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.030 ms
+Execution Time: 0.020 ms
+
+=== count_only / owner_type_deep_page_5k ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML';
+Aggregate  (cost=757.84..757.85 rows=1 width=8) (actual time=1.274..1.274 rows=1 loops=1)
+  Buffers: shared hit=152
+  ->  Index Only Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.42..733.24 rows=9841 width=0) (actual time=0.007..0.784 rows=10000 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'UML'::text))
+        Heap Fetches: 0
+        Buffers: shared hit=152
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning Time: 0.064 ms
+Execution Time: 1.286 ms
+
+=== offset_with_count / owner_title_first_page ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=147.90..147.91 rows=2 width=92) (actual time=1.560..1.561 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1998
+  ->  Nested Loop Left Join  (cost=147.83..147.89 rows=2 width=92) (actual time=1.547..1.552 rows=20 loops=1)
+        Buffers: shared hit=1998
+        ->  Aggregate  (cost=73.91..73.92 rows=1 width=8) (actual time=0.716..0.717 rows=1 loops=1)
+              Buffers: shared hit=999
+              ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=0) (actual time=0.230..0.706 rows=198 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Rows Removed by Filter: 792
+                    Heap Blocks: exact=990
+                    Buffers: shared hit=999
+                    ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.162..0.162 rows=990 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Buffers: shared hit=9
+        ->  Limit  (cost=73.92..73.92 rows=2 width=84) (actual time=0.829..0.831 rows=20 loops=1)
+              Buffers: shared hit=999
+              ->  Sort  (cost=73.92..73.92 rows=2 width=84) (actual time=0.828..0.829 rows=20 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: top-N heapsort  Memory: 30kB
+                    Buffers: shared hit=999
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=36.08..73.91 rows=2 width=84) (actual time=0.236..0.790 rows=198 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                          Rows Removed by Filter: 792
+                          Heap Blocks: exact=990
+                          Buffers: shared hit=999
+                          ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.168..0.168 rows=990 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                                Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.229 ms
+Execution Time: 1.626 ms
+
+=== offset_no_count / owner_title_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=73.92..73.92 rows=2 width=84) (actual time=0.746..0.749 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.92..73.92 rows=2 width=84) (actual time=0.746..0.747 rows=21 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 31kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=84) (actual time=0.228..0.710 rows=198 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Rows Removed by Filter: 792
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.158..0.158 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.084 ms
+Execution Time: 0.775 ms
+
+=== cursor_has_next / owner_title_first_page ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!')
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=73.92..73.92 rows=2 width=84) (actual time=1.102..1.104 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.92..73.92 rows=2 width=84) (actual time=1.101..1.103 rows=21 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 31kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=84) (actual time=0.524..1.061 rows=198 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Rows Removed by Filter: 792
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.387..0.387 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.120 ms
+Execution Time: 1.185 ms
+
+=== count_only / owner_title_first_page ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!';
+Aggregate  (cost=73.91..73.92 rows=1 width=8) (actual time=1.153..1.153 rows=1 loops=1)
+  Buffers: shared hit=999
+  ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=0) (actual time=0.302..1.141 rows=198 loops=1)
+        Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+        Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Rows Removed by Filter: 792
+        Heap Blocks: exact=990
+        Buffers: shared hit=999
+        ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.223..0.223 rows=990 loops=1)
+              Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.109 ms
+Execution Time: 1.179 ms
+
+=== offset_with_count / owner_title_deep_page_150 ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 150
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=147.89..147.89 rows=1 width=92) (actual time=1.650..1.652 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1998
+  ->  Nested Loop Left Join  (cost=147.83..147.88 rows=1 width=92) (actual time=1.638..1.643 rows=20 loops=1)
+        Buffers: shared hit=1998
+        ->  Aggregate  (cost=73.91..73.92 rows=1 width=8) (actual time=0.775..0.776 rows=1 loops=1)
+              Buffers: shared hit=999
+              ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=0) (actual time=0.249..0.764 rows=198 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Rows Removed by Filter: 792
+                    Heap Blocks: exact=990
+                    Buffers: shared hit=999
+                    ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.172..0.172 rows=990 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Buffers: shared hit=9
+        ->  Limit  (cost=73.92..73.92 rows=1 width=84) (actual time=0.861..0.863 rows=20 loops=1)
+              Buffers: shared hit=999
+              ->  Sort  (cost=73.92..73.92 rows=2 width=84) (actual time=0.851..0.857 rows=170 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 52kB
+                    Buffers: shared hit=999
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=36.08..73.91 rows=2 width=84) (actual time=0.251..0.746 rows=198 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                          Rows Removed by Filter: 792
+                          Heap Blocks: exact=990
+                          Buffers: shared hit=999
+                          ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.177..0.177 rows=990 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                                Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.175 ms
+Execution Time: 1.754 ms
+
+=== offset_no_count / owner_title_deep_page_150 ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 150;
+Limit  (cost=73.92..73.92 rows=1 width=84) (actual time=0.716..0.718 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.92..73.92 rows=2 width=84) (actual time=0.706..0.712 rows=171 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 52kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=84) (actual time=0.234..0.670 rows=198 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Rows Removed by Filter: 792
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.172..0.173 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.091 ms
+Execution Time: 0.739 ms
+
+=== cursor_has_next / owner_title_deep_page_150 ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!') AND (updated_at, id) < (timestamptz '2026-11-24T00:16:29Z', '34186e9e-b70e-3048-7210-b962e867b742'::uuid)
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=73.97..73.97 rows=1 width=84) (actual time=0.877..0.879 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.97..73.97 rows=1 width=84) (actual time=0.876..0.877 rows=21 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 31kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.96 rows=1 width=84) (actual time=0.331..0.863 rows=48 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-11-24 07:16:29+07'::timestamp with time zone, '34186e9e-b70e-3048-7210-b962e867b742'::uuid)))
+              Rows Removed by Filter: 942
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.246..0.246 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.196 ms
+Execution Time: 0.907 ms
+
+=== count_only / owner_title_deep_page_150 ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%Needle%') escape '!';
+Aggregate  (cost=73.91..73.92 rows=1 width=8) (actual time=0.859..0.859 rows=1 loops=1)
+  Buffers: shared hit=999
+  ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.91 rows=2 width=0) (actual time=0.242..0.848 rows=198 loops=1)
+        Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+        Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Rows Removed by Filter: 792
+        Heap Blocks: exact=990
+        Buffers: shared hit=999
+        ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.171..0.171 rows=990 loops=1)
+              Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.083 ms
+Execution Time: 0.875 ms
+
+=== offset_with_count / owner_type_title_first ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML' and upper(title) like upper('%Needle%') escape '!'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=147.93..147.94 rows=1 width=92) (actual time=1.440..1.442 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1998
+  ->  Nested Loop Left Join  (cost=147.88..147.92 rows=1 width=92) (actual time=1.430..1.435 rows=20 loops=1)
+        Buffers: shared hit=1998
+        ->  Aggregate  (cost=73.93..73.94 rows=1 width=8) (actual time=0.692..0.693 rows=1 loops=1)
+              Buffers: shared hit=999
+              ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.93 rows=1 width=0) (actual time=0.239..0.687 rows=99 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                    Rows Removed by Filter: 891
+                    Heap Blocks: exact=990
+                    Buffers: shared hit=999
+                    ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.161..0.161 rows=990 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Buffers: shared hit=9
+        ->  Limit  (cost=73.94..73.95 rows=1 width=84) (actual time=0.736..0.738 rows=20 loops=1)
+              Buffers: shared hit=999
+              ->  Sort  (cost=73.94..73.95 rows=1 width=84) (actual time=0.736..0.737 rows=20 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: top-N heapsort  Memory: 30kB
+                    Buffers: shared hit=999
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=36.08..73.93 rows=1 width=84) (actual time=0.248..0.715 rows=99 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+                          Rows Removed by Filter: 891
+                          Heap Blocks: exact=990
+                          Buffers: shared hit=999
+                          ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.176..0.176 rows=990 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                                Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.222 ms
+Execution Time: 1.499 ms
+
+=== offset_no_count / owner_type_title_first ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML' and upper(title) like upper('%Needle%') escape '!' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=73.94..73.95 rows=1 width=84) (actual time=2.557..2.562 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.94..73.95 rows=1 width=84) (actual time=2.555..2.558 rows=21 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 31kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.93 rows=1 width=84) (actual time=0.554..2.514 rows=99 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+              Rows Removed by Filter: 891
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.408..0.408 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.232 ms
+Execution Time: 2.809 ms
+
+=== cursor_has_next / owner_type_title_first ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and diagram_type='UML' and upper(title) like upper('%Needle%') escape '!')
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=73.94..73.95 rows=1 width=84) (actual time=0.786..0.789 rows=21 loops=1)
+  Buffers: shared hit=999
+  ->  Sort  (cost=73.94..73.95 rows=1 width=84) (actual time=0.786..0.787 rows=21 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 31kB
+        Buffers: shared hit=999
+        ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.93 rows=1 width=84) (actual time=0.264..0.762 rows=99 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+              Rows Removed by Filter: 891
+              Heap Blocks: exact=990
+              Buffers: shared hit=999
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.191..0.191 rows=990 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.104 ms
+Execution Time: 0.836 ms
+
+=== count_only / owner_type_title_first ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and diagram_type='UML' and upper(title) like upper('%Needle%') escape '!';
+Aggregate  (cost=73.93..73.94 rows=1 width=8) (actual time=0.816..0.816 rows=1 loops=1)
+  Buffers: shared hit=999
+  ->  Bitmap Heap Scan on diagrams  (cost=36.08..73.93 rows=1 width=0) (actual time=0.308..0.810 rows=99 loops=1)
+        Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+        Filter: ((owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'UML'::text))
+        Rows Removed by Filter: 891
+        Heap Blocks: exact=990
+        Buffers: shared hit=999
+        ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.08 rows=10 width=0) (actual time=0.236..0.237 rows=990 loops=1)
+              Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+              Buffers: shared hit=9
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.176 ms
+Execution Time: 0.835 ms
+
+=== offset_with_count / owner_no_match ===
+WITH filtered AS NOT MATERIALIZED (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%AbsentTitle%') escape '!'
+)
+SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
+       p.updated_by, p.created_at, p.updated_at, totals.total
+FROM (SELECT count(*) AS total FROM filtered) totals
+LEFT JOIN (
+    SELECT id, title, diagram_type, version, is_public, owner_id,
+           updated_by, created_at, updated_at
+    FROM filtered
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 20 OFFSET 0
+) p ON true
+ORDER BY p.updated_at DESC, p.id DESC;
+Sort  (cost=227.90..227.91 rows=2 width=92) (actual time=0.013..0.014 rows=1 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=38
+  ->  Nested Loop Left Join  (cost=227.83..227.89 rows=2 width=92) (actual time=0.011..0.012 rows=1 loops=1)
+        Buffers: shared hit=38
+        ->  Aggregate  (cost=113.91..113.92 rows=1 width=8) (actual time=0.006..0.006 rows=1 loops=1)
+              Buffers: shared hit=19
+              ->  Bitmap Heap Scan on diagrams  (cost=76.08..113.91 rows=2 width=0) (actual time=0.005..0.005 rows=0 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                    Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                    Buffers: shared hit=19
+                    ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..76.08 rows=10 width=0) (actual time=0.005..0.005 rows=0 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                          Buffers: shared hit=19
+        ->  Limit  (cost=113.92..113.92 rows=2 width=84) (actual time=0.005..0.005 rows=0 loops=1)
+              Buffers: shared hit=19
+              ->  Sort  (cost=113.92..113.92 rows=2 width=84) (actual time=0.005..0.005 rows=0 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=19
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=76.08..113.91 rows=2 width=84) (actual time=0.004..0.004 rows=0 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                          Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+                          Buffers: shared hit=19
+                          ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..76.08 rows=10 width=0) (actual time=0.003..0.003 rows=0 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                                Buffers: shared hit=19
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.174 ms
+Execution Time: 0.050 ms
+
+=== offset_no_count / owner_no_match ===
+SELECT id, title, diagram_type, version, is_public, owner_id, updated_by, created_at, updated_at FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%AbsentTitle%') escape '!' ORDER BY updated_at DESC, id DESC LIMIT 21 OFFSET 0;
+Limit  (cost=113.92..113.92 rows=2 width=84) (actual time=0.016..0.016 rows=0 loops=1)
+  Buffers: shared hit=19
+  ->  Sort  (cost=113.92..113.92 rows=2 width=84) (actual time=0.016..0.016 rows=0 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=19
+        ->  Bitmap Heap Scan on diagrams  (cost=76.08..113.91 rows=2 width=84) (actual time=0.014..0.015 rows=0 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Buffers: shared hit=19
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..76.08 rows=10 width=0) (actual time=0.014..0.014 rows=0 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                    Buffers: shared hit=19
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.214 ms
+Execution Time: 0.026 ms
+
+=== cursor_has_next / owner_no_match ===
+SELECT id, title, diagram_type, version, is_public, owner_id,
+       updated_by, created_at, updated_at
+FROM diagrams
+WHERE (owner_id=md5('owner1')::uuid and upper(title) like upper('%AbsentTitle%') escape '!')
+ORDER BY updated_at DESC, id DESC
+LIMIT 21;
+Limit  (cost=113.92..113.92 rows=2 width=84) (actual time=0.005..0.006 rows=0 loops=1)
+  Buffers: shared hit=19
+  ->  Sort  (cost=113.92..113.92 rows=2 width=84) (actual time=0.005..0.005 rows=0 loops=1)
+        Sort Key: updated_at DESC, id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=19
+        ->  Bitmap Heap Scan on diagrams  (cost=76.08..113.91 rows=2 width=84) (actual time=0.004..0.004 rows=0 loops=1)
+              Recheck Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+              Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+              Buffers: shared hit=19
+              ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..76.08 rows=10 width=0) (actual time=0.004..0.004 rows=0 loops=1)
+                    Index Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+                    Buffers: shared hit=19
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.076 ms
+Execution Time: 0.014 ms
+
+=== count_only / owner_no_match ===
+SELECT count(*) FROM diagrams WHERE owner_id=md5('owner1')::uuid and upper(title) like upper('%AbsentTitle%') escape '!';
+Aggregate  (cost=113.91..113.92 rows=1 width=8) (actual time=0.005..0.005 rows=1 loops=1)
+  Buffers: shared hit=19
+  ->  Bitmap Heap Scan on diagrams  (cost=76.08..113.91 rows=2 width=0) (actual time=0.005..0.005 rows=0 loops=1)
+        Recheck Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+        Filter: (owner_id = '4ef5ba0c-918c-537f-adba-2ada54e3dd68'::uuid)
+        Buffers: shared hit=19
+        ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..76.08 rows=10 width=0) (actual time=0.004..0.004 rows=0 loops=1)
+              Index Cond: (upper((title)::text) ~~ '%ABSENTTITLE%'::text)
+              Buffers: shared hit=19
+Settings: search_path = 'cursor_bench_09c4abec47774f3bb2e9f659d2fe12a0, public'
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.049 ms
+Execution Time: 0.011 ms

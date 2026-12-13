@@ -8,7 +8,12 @@ public interface UserRepository {
 
     Optional<User> findById(UUID id);
 
+    /** Khóa tài khoản trước khi đổi mật khẩu hoặc phát refresh token. */
+    Optional<User> findByIdWithLock(UUID id);
+
     Optional<User> findByEmail(String email);
+
+    Optional<User> findByEmailWithLock(String email);
 
     boolean existsByEmail(String email);
 

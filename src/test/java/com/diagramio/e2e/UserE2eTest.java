@@ -93,12 +93,46 @@ class UserE2eTest extends E2eTestBase {
     }
 
     @Test
+    void changePasswordRevokesEverySessionIncludingRotatedTokensButKeepsOtherUsersAndNewLoginsUsable() {
+        Actor a = registerAndLogin();
+        Actor other = registerAndLogin();
+        Res secondSession = login(a.email(), PASSWORD);
+        assertStatus(secondSession, 200);
+        String secondRefreshToken = secondSession.json().path("refreshToken").asText();
+
+        Res rotated = refreshToken(a.refreshToken());
+        assertStatus(rotated, 200);
+        String rotatedRefreshToken = rotated.json().path("refreshToken").asText();
+        assertThat(rotatedRefreshToken).isNotBlank().isNotEqualTo(a.refreshToken());
+
+        String newPassword = "NewPassw0rd!9";
+        Res changed = patch(API + "/users/me/password").bearer(a.accessToken())
+                .json(obj("currentPassword", PASSWORD, "newPassword", newPassword)).send();
+        assertStatus(changed, 204);
+
+        assertError(refreshToken(a.refreshToken()), 401);
+        assertError(refreshToken(rotatedRefreshToken), 401);
+        assertError(refreshToken(secondRefreshToken), 401);
+        assertStatus(refreshToken(other.refreshToken()), 200);
+
+        // Access JWTs remain valid until expiry; only refresh tokens are revoked.
+        assertStatus(get(API + "/users/me").bearer(a.accessToken()).send(), 200);
+        assertError(login(a.email(), PASSWORD), 401);
+        Res freshLogin = login(a.email(), newPassword);
+        assertStatus(freshLogin, 200);
+        String freshRefreshToken = freshLogin.json().path("refreshToken").asText();
+        assertThat(freshRefreshToken).isNotBlank().isNotEqualTo(rotatedRefreshToken);
+        assertStatus(refreshToken(freshRefreshToken), 200);
+    }
+
+    @Test
     void changePasswordWrongOldPasswordReturns400AndKeepsOldPassword() {
         Actor a = registerAndLogin();
         Res r = patch(API + "/users/me/password").bearer(a.accessToken())
                 .json(obj("currentPassword", "WrongOld123", "newPassword", "NewPassw0rd!9")).send();
         // README error table: "400 ... mật khẩu cũ sai"
         assertError(r, 400);
+        assertStatus(refreshToken(a.refreshToken()), 200);
         assertStatus(login(a.email(), PASSWORD), 200);
         assertError(login(a.email(), "NewPassw0rd!9"), 401);
     }
@@ -118,6 +152,7 @@ class UserE2eTest extends E2eTestBase {
         Res r = patch(API + "/users/me/password").bearer(a.accessToken())
                 .json(obj("currentPassword", PASSWORD, "newPassword", "short")).send();
         assertError(r, 400);
+        assertStatus(refreshToken(a.refreshToken()), 200);
         assertStatus(login(a.email(), PASSWORD), 200);
     }
 
@@ -132,5 +167,9 @@ class UserE2eTest extends E2eTestBase {
     void changePasswordMalformedJsonReturns400() {
         Actor a = registerAndLogin();
         assertError(patch(API + "/users/me/password").bearer(a.accessToken()).rawJson("{oops").send(), 400);
+    }
+
+    private Res refreshToken(String token) {
+        return post(API + "/auth/refresh-token").json(obj("refreshToken", token)).send();
     }
 }

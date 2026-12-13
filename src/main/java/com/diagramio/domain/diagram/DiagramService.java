@@ -86,6 +86,19 @@ public class DiagramService {
         return repository.findPublicDiagrams(page, size);
     }
 
+    /** Phân trang theo con trỏ cho sơ đồ của tôi; tránh chi phí OFFSET và count(*). */
+    public DiagramCursorPage getDiagramsByOwnerCursor(UUID ownerId, DiagramType diagramType, String title,
+                                                      DiagramCursor cursor, int size) {
+        validateSize(size);
+        return repository.findByOwnerIdCursor(ownerId, diagramType, normalizeFilter(title), cursor, size);
+    }
+
+    /** Phân trang theo con trỏ cho sơ đồ công khai; tránh chi phí OFFSET và count(*). */
+    public DiagramCursorPage getPublicDiagramsCursor(DiagramCursor cursor, int size) {
+        validateSize(size);
+        return repository.findPublicDiagramsCursor(cursor, size);
+    }
+
     private void checkVersion(UUID id, Integer requestedVersion, Integer currentVersion) {
         if (requestedVersion == null || currentVersion == null || !requestedVersion.equals(currentVersion)) {
             throw new OptimisticLockConflictException(id, requestedVersion, currentVersion);
@@ -101,6 +114,12 @@ public class DiagramService {
     private void validatePage(int page, int size) {
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             throw new InvalidInputException("page must be non-negative and size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+    }
+
+    private void validateSize(int size) {
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new InvalidInputException("size must be between 1 and " + MAX_PAGE_SIZE);
         }
     }
 

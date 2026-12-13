@@ -1,10 +1,15 @@
 package com.diagramio.config;
 
 import com.diagramio.api.dto.ErrorResponse;
+import com.diagramio.api.http.HttpBodyLimitFilter;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import com.diagramio.api.security.InMemoryRateLimiter;
 import com.diagramio.api.security.MonitoringSecurityFilter;
 import com.diagramio.api.security.RateLimitFilter;
+import com.diagramio.api.security.RateLimitResult;
 import com.diagramio.api.security.RateLimiter;
+import com.diagramio.domain.security.RateLimitDecision;
+import com.diagramio.domain.security.RateLimitStore;
 import com.diagramio.domain.share.ShareService;
 import com.diagramio.infrastructure.security.JwtAuthenticationFilter;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
@@ -14,12 +19,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -38,6 +45,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  * Endpoint xác thực được bảo vệ bởi RateLimitFilter (trả 429 khi vượt ngưỡng).
  */
 @Configuration
+@EnableConfigurationProperties(HttpBodyProperties.class)
 public class SecurityConfig {
 
     private static final String[] PUBLIC_ENDPOINTS = {
@@ -55,9 +63,33 @@ public class SecurityConfig {
 
     @Bean
     public RateLimiter rateLimiter(
+            ObjectProvider<RateLimitStore> rateLimitStoreProvider,
+            ObjectProvider<JdbcTemplate> jdbcTemplateProvider,
+            @Value("${rate-limit.auth.store:postgres}") String storeMode,
             @Value("${rate-limit.auth.max-requests:10}") int maxRequests,
-            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds) {
-        return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds));
+            @Value("${rate-limit.auth.window-seconds:60}") int windowSeconds,
+            @Value("${rate-limit.auth.max-keys:10000}") long maxKeys) {
+        String normalizedMode = storeMode == null ? "postgres" : storeMode.trim();
+        if ("memory".equalsIgnoreCase(normalizedMode)) {
+            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys);
+        }
+        if ("postgres".equalsIgnoreCase(normalizedMode)) {
+            RateLimitStore sharedStore = rateLimitStoreProvider.getIfAvailable();
+            if (sharedStore != null) {
+                return key -> {
+                    RateLimitDecision decision = sharedStore.tryAcquire(key);
+                    return decision.allowed()
+                            ? RateLimitResult.allow()
+                            : RateLimitResult.deny(decision.retryAfterSeconds());
+                };
+            }
+            if (jdbcTemplateProvider.getIfAvailable() != null) {
+                throw new IllegalStateException("RateLimitStore bean is required when rate-limit.auth.store=postgres");
+            }
+            // Fallback cho WebMvcTest không khởi tạo DataSource hay JdbcTemplate
+            return new InMemoryRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys);
+        }
+        throw new IllegalArgumentException("Unsupported rate-limit.auth.store: " + storeMode);
     }
 
     @Bean
@@ -87,6 +119,7 @@ public class SecurityConfig {
                                                    ShareService shareService,
                                                    RateLimiter rateLimiter,
                                                    ObjectMapper objectMapper,
+                                                   HttpBodyProperties bodyProperties,
                                                    CorsConfigurationSource corsConfigurationSource,
                                                    @Value("${monitoring.secret-token:monitoring-secret-token-32chars-ok}") String monitoringSecretToken,
                                                    @Value("${monitoring.allow-local:true}") boolean monitoringAllowLocal)
@@ -101,6 +134,8 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/diagrams/*").permitAll()
                         .anyRequest().authenticated())
+                .addFilterBefore(new HttpBodyLimitFilter(bodyProperties.maxRequestBodySize().toBytes(), objectMapper),
+                        UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new MonitoringSecurityFilter(monitoringSecretToken, monitoringAllowLocal, objectMapper),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new RateLimitFilter(rateLimiter, objectMapper),

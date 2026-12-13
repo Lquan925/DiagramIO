@@ -1,6 +1,7 @@
 package com.diagramio.api;
 
 import com.diagramio.api.dto.ErrorResponse;
+import com.diagramio.api.http.BodyLimitExceededException;
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.DomainException;
 import com.diagramio.domain.exception.ForbiddenException;
@@ -49,6 +50,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException ex,
                                                           HttpServletRequest request) {
+        if (BodyLimitExceededException.causedBy(ex)) {
+            return build(HttpStatus.PAYLOAD_TOO_LARGE, BodyLimitExceededException.MESSAGE, request);
+        }
+        // A parser may reject early before reading an unknown-length oversized body.
+        // Consume only the unread tail through the bounded stream; stop at limit + 1.
+        try {
+            if (Boolean.TRUE.equals(request.getAttribute(com.diagramio.api.http.HttpBodyLimitFilter.LIMITED_BODY))) {
+                request.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+            }
+        } catch (java.io.IOException readFailure) {
+            if (BodyLimitExceededException.causedBy(readFailure)) {
+                return build(HttpStatus.PAYLOAD_TOO_LARGE, BodyLimitExceededException.MESSAGE, request);
+            }
+        }
         return build(HttpStatus.BAD_REQUEST, "Request body is missing or not valid JSON", request);
     }
 
@@ -83,6 +98,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
+        if (BodyLimitExceededException.causedBy(ex)) {
+            return build(HttpStatus.PAYLOAD_TOO_LARGE, BodyLimitExceededException.MESSAGE, request);
+        }
         log.error("Unexpected error on {}", request.getRequestURI(), ex);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", request);
     }

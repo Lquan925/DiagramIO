@@ -45,8 +45,12 @@ public class UserController {
 
     @PatchMapping("/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Đổi mật khẩu (yêu cầu mật khẩu cũ)")
-    @ApiResponse(responseCode = "204", description = "Đã đổi mật khẩu")
+    @Operation(summary = "Đổi mật khẩu (yêu cầu mật khẩu cũ)",
+            description = "Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên mọi phiên đăng nhập "
+                    + "trong cùng một transaction. Refresh token cũ trả 401 khi làm mới; đăng nhập bằng mật khẩu mới "
+                    + "để nhận token mới. Access token đã cấp vẫn có hiệu lực đến khi hết hạn. "
+                    + "Mật khẩu cũ sai hoặc dữ liệu không hợp lệ không làm thay đổi mật khẩu hay thu hồi token.")
+    @ApiResponse(responseCode = "204", description = "Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản")
     @ApiResponse(responseCode = "400", description = "Mật khẩu cũ sai hoặc mật khẩu mới ngoài 8-72 ký tự",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "401", description = "Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)",

@@ -1,0 +1,249 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-architecture:
+    name: Unit & Architecture Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Ensure Maven wrapper is executable
+        run: chmod +x mvnw
+
+      - name: Run unit, web-slice, and architecture tests
+        run: |
+          ./mvnw -B test \
+            -Dtest="com.diagramio.*Test,com.diagramio.api.**.*Test,com.diagramio.config.**.*Test,com.diagramio.domain.**.*Test,com.diagramio.infrastructure.DiagramShareMapperTest,com.diagramio.infrastructure.auth.**.*Test,com.diagramio.infrastructure.cache.**.*Test,com.diagramio.infrastructure.diagram.**.*Test,com.diagramio.infrastructure.security.**.*Test"
+
+      - name: Verify no skipped tests and publish summary
+        run: |
+          python3 - <<'EOF'
+          import glob, os, sys, xml.etree.ElementTree as ET
+
+          files = sorted(glob.glob("target/surefire-reports/TEST-*.xml"))
+          if not files:
+              print("ERROR: No Surefire XML reports found.", file=sys.stderr)
+              sys.exit(1)
+
+          total_tests = total_failures = total_errors = total_skipped = 0
+          total_time = 0.0
+          zero_test_suites = []
+          skipped_suites = []
+
+          for path in files:
+              root = ET.parse(path).getroot()
+              name = root.attrib.get("name", os.path.basename(path))
+              tests = int(root.attrib.get("tests", 0))
+              failures = int(root.attrib.get("failures", 0))
+              errors = int(root.attrib.get("errors", 0))
+              skipped = int(root.attrib.get("skipped", 0))
+              elapsed = float(root.attrib.get("time", 0.0))
+
+              total_tests += tests
+              total_failures += failures
+              total_errors += errors
+              total_skipped += skipped
+              total_time += elapsed
+
+              if tests == 0:
+                  zero_test_suites.append(name)
+              if skipped > 0:
+                  skipped_suites.append(f"{name} (skipped={skipped})")
+
+          summary = [
+              "### Unit & Architecture Test Summary",
+              f"- **Suites:** {len(files)}",
+              f"- **Tests run:** {total_tests}",
+              f"- **Failures:** {total_failures} | **Errors:** {total_errors} | **Skipped:** {total_skipped}",
+              f"- **Total suite time:** {total_time:.2f}s",
+          ]
+          text = "\n".join(summary) + "\n"
+          print(text)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as f:
+                  f.write(text)
+
+          if total_tests == 0 or zero_test_suites or skipped_suites or total_failures > 0 or total_errors > 0:
+              if zero_test_suites:
+                  print("ERROR: Suites with 0 tests:", zero_test_suites, file=sys.stderr)
+              if skipped_suites:
+                  print("ERROR: Skipped tests detected:", skipped_suites, file=sys.stderr)
+              sys.exit(1)
+          EOF
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-surefire-reports
+          path: target/surefire-reports/
+          retention-days: 14
+
+  postgres-integration-and-e2e:
+    name: PostgreSQL Integration & E2E Tests
+    needs: unit-and-architecture
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Verify Docker and pre-pull PostgreSQL 15 image
+        run: |
+          docker info > /dev/null
+          docker pull postgres:15-alpine
+
+      - name: Ensure Maven wrapper is executable
+        run: chmod +x mvnw
+
+      - name: Run PostgreSQL integration, migration, and concurrency tests
+        run: |
+          ./mvnw -B test -Dtest="com.diagramio.infrastructure.**.*Test"
+
+      - name: Run black-box E2E HTTP tests on PostgreSQL
+        run: |
+          ./mvnw -B test -Dtest="com.diagramio.e2e.**.*Test"
+
+      - name: Verify PostgreSQL suites ran without skips and publish summary
+        run: |
+          python3 - <<'EOF'
+          import glob, os, sys, xml.etree.ElementTree as ET
+
+          files = sorted(glob.glob("target/surefire-reports/TEST-*.xml"))
+          if not files:
+              print("ERROR: No Surefire XML reports found.", file=sys.stderr)
+              sys.exit(1)
+
+          required_suites = {
+              "com.diagramio.infrastructure.DiagramListingMigrationTest",
+              "com.diagramio.infrastructure.DiagramPaginationIntegrationTest",
+              "com.diagramio.infrastructure.DiagramVersionConcurrencyTest",
+              "com.diagramio.infrastructure.JpaRepositoriesIntegrationTest",
+              "com.diagramio.infrastructure.PasswordChangeIntegrationTest",
+              "com.diagramio.infrastructure.PostgresRateLimitIntegrationTest",
+              "com.diagramio.infrastructure.RateLimitMigrationTest",
+              "com.diagramio.infrastructure.RefreshTokenConcurrencyTest",
+              "com.diagramio.infrastructure.RepositoryAdaptersTest",
+              "com.diagramio.infrastructure.RestoreAtomicityIntegrationTest",
+              "com.diagramio.infrastructure.ShareExpiryMigrationTest",
+              "com.diagramio.infrastructure.VersionMetadataProjectionTest",
+          }
+
+          seen_suites = set()
+          e2e_suites = 0
+          total_tests = total_failures = total_errors = total_skipped = 0
+          total_time = 0.0
+          zero_test_suites = []
+          skipped_suites = []
+          rows = []
+
+          for path in files:
+              root = ET.parse(path).getroot()
+              name = root.attrib.get("name", os.path.basename(path))
+              tests = int(root.attrib.get("tests", 0))
+              failures = int(root.attrib.get("failures", 0))
+              errors = int(root.attrib.get("errors", 0))
+              skipped = int(root.attrib.get("skipped", 0))
+              elapsed = float(root.attrib.get("time", 0.0))
+
+              seen_suites.add(name)
+              if name.startswith("com.diagramio.e2e."):
+                  e2e_suites += 1
+
+              total_tests += tests
+              total_failures += failures
+              total_errors += errors
+              total_skipped += skipped
+              total_time += elapsed
+              rows.append(f"| `{name}` | {tests} | {failures} | {errors} | {skipped} | {elapsed:.2f}s |")
+
+              if tests == 0:
+                  zero_test_suites.append(name)
+              if skipped > 0:
+                  skipped_suites.append(f"{name} (skipped={skipped})")
+
+          missing_required = sorted(required_suites - seen_suites)
+
+          lines = [
+              "### PostgreSQL Integration & E2E Test Summary",
+              f"- **Suites:** {len(files)} (E2E suites: {e2e_suites})",
+              f"- **Tests run:** {total_tests}",
+              f"- **Failures:** {total_failures} | **Errors:** {total_errors} | **Skipped:** {total_skipped}",
+              f"- **Total suite time:** {total_time:.2f}s",
+              "",
+              "| Suite | Tests | Failures | Errors | Skipped | Time |",
+              "|---|---:|---:|---:|---:|---:|",
+              *rows,
+          ]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as f:
+                  f.write(text)
+
+          if (
+              total_tests == 0
+              or e2e_suites == 0
+              or missing_required
+              or zero_test_suites
+              or skipped_suites
+              or total_failures > 0
+              or total_errors > 0
+          ):
+              if missing_required:
+                  print("ERROR: Missing PostgreSQL integration suites:", missing_required, file=sys.stderr)
+              if e2e_suites == 0:
+                  print("ERROR: No E2E suites ran.", file=sys.stderr)
+              if zero_test_suites:
+                  print("ERROR: Suites with 0 tests:", zero_test_suites, file=sys.stderr)
+              if skipped_suites:
+                  print("ERROR: Skipped tests detected (possible Docker/Testcontainers issue):", skipped_suites, file=sys.stderr)
+              sys.exit(1)
+          EOF
+
+      - name: Verify executable JAR packaging
+        run: ./mvnw -B package -DskipTests
+
+      - name: Upload PostgreSQL integration & E2E test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-integration-e2e-surefire-reports
+          path: target/surefire-reports/
+          retention-days: 14

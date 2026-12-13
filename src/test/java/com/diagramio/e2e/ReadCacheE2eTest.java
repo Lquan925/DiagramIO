@@ -162,23 +162,49 @@ class ReadCacheE2eTest extends E2eTestBase {
         assertThat(getDiagram(Actor.anonymous(), id).path("data")).isEqualTo(dataWith("v2"));
         assertThat(get(API + "/shares/" + viewToken).send().json().path("data")).isEqualTo(dataWith("v2"));
 
-        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore")
+        JsonNode beforeFailedRestore = getDiagram(owner, id);
+        Res historyBefore = get(API + "/diagrams/" + id + "/versions").as(owner).send();
+        assertStatus(historyBefore, 200);
+        Res snapshotBefore = get(API + "/diagrams/" + id + "/versions/" + versionId).as(owner).send();
+        assertStatus(snapshotBefore, 200);
+        assertError(post(API + "/diagrams/" + id + "/versions/" + java.util.UUID.randomUUID() + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(owner).send(), 404);
-        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .as(viewer).send(), 403);
-        assertThat(getDiagram(owner, id).path("data")).isEqualTo(dataWith("v2"));
+        for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {
+            assertThat(getDiagram(caller, id)).isEqualTo(beforeFailedRestore);
+        }
+        Res historyAfterFailure = get(API + "/diagrams/" + id + "/versions").as(owner).send();
+        assertStatus(historyAfterFailure, 200);
+        assertThat(historyAfterFailure.json()).isEqualTo(historyBefore.json());
+        Res snapshotAfterFailure = get(API + "/diagrams/" + id + "/versions/" + versionId).as(owner).send();
+        assertStatus(snapshotAfterFailure, 200);
+        assertThat(snapshotAfterFailure.json()).isEqualTo(snapshotBefore.json());
+        Res sharedAfterFailure = get(API + "/shares/" + viewToken).send();
+        assertStatus(sharedAfterFailure, 200);
+        assertThat(sharedAfterFailure.json().path("data")).isEqualTo(dataWith("v2"));
+        assertThat(sharedAfterFailure.json().path("version")).isEqualTo(beforeFailedRestore.path("version"));
 
-        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+        JsonNode warmBefore = getDiagram(owner, id);
+        assertError(post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore")
+                .as(owner).json(obj("expectedVersion", warmBefore.path("version").asInt() - 1)).send(), 409);
+        assertThat(getDiagram(owner, id)).isEqualTo(warmBefore);
+        assertThat(allPages(owner, API + "/diagrams/" + id + "/versions")).hasSize(1);
+        Res restored = post(API + "/diagrams/" + id + "/versions/" + versionId + "/restore").json(obj("expectedVersion", getDiagram(owner, id).path("version").asInt()))
                 .share(editToken).send();
         assertStatus(restored, 200);
         assertThat(restored.json().path("diagramId").asText()).isEqualTo(id);
         assertThat(restored.json().path("data")).isEqualTo(dataWith("v1"));
+        assertThat(restored.json().path("backupVersion").has("data")).isFalse();
+        String backupId = restored.json().path("backupVersion").path("id").asText();
+        assertThat(backupId).isNotBlank().isNotEqualTo(versionId);
+        Res backup = get(API + "/diagrams/" + id + "/versions/" + backupId).as(owner).send();
+        assertStatus(backup, 200);
+        assertThat(backup.json().path("data")).isEqualTo(dataWith("v2"));
+        Res originalSnapshot = get(API + "/diagrams/" + id + "/versions/" + versionId).as(owner).send();
+        assertStatus(originalSnapshot, 200);
+        assertThat(originalSnapshot.json()).isEqualTo(snapshotBefore.json());
         int restoredVersion = restored.json().path("version").asInt();
-        String backupVersionId = restored.json().path("backupVersion").path("id").asText();
-        assertThat(backupVersionId).isNotBlank();
-        Res backupDetail = get(API + "/diagrams/" + id + "/versions/" + backupVersionId).as(owner).send();
-        assertStatus(backupDetail, 200);
-        assertThat(backupDetail.json().path("data")).isEqualTo(dataWith("v2"));
         assertThat(restoredVersion).isGreaterThan(versionBeforeRestore);
 
         for (Actor caller : java.util.List.of(owner, editor, viewer, Actor.anonymous())) {

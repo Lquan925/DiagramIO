@@ -205,10 +205,10 @@ class DiagramVersionControllerTest {
     void restoreReturnsRestoredDiagramAndBackup() throws Exception {
         UUID backupId = UUID.randomUUID();
         Diagram restored = new Diagram(diagramId, "Shop ERD", DiagramType.ERD, DATA, 6, false, ownerId, ownerId, NOW, NOW);
-        when(versionService.restore(diagramId, versionId, Caller.user(ownerId)))
+        when(versionService.restore(diagramId, versionId, 5, Caller.user(ownerId)))
                 .thenReturn(new RestoreResult(restored, version(backupId, 8)));
 
-        mockMvc.perform(post(base + "/" + versionId + "/restore").with(user(ownerId.toString())))
+        mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.diagramId").value(diagramId.toString()))
                 .andExpect(jsonPath("$.version").value(6))
@@ -219,18 +219,28 @@ class DiagramVersionControllerTest {
 
     @Test
     void restoreForbiddenIs403() throws Exception {
-        when(versionService.restore(any(), any(), any())).thenThrow(new ForbiddenException("no edit"));
+        when(versionService.restore(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenThrow(new ForbiddenException("no edit"));
 
-        mockMvc.perform(post(base + "/" + versionId + "/restore").with(user(ownerId.toString())))
+        mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void restoreAfterConcurrentUpdateIs409() throws Exception {
-        when(versionService.restore(any(), any(), any())).thenThrow(new ConflictException("stale"));
+        when(versionService.restore(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenThrow(new ConflictException("stale"));
 
-        mockMvc.perform(post(base + "/" + versionId + "/restore").with(user(ownerId.toString())))
+        mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
                 .andExpect(status().isConflict());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "{}", "null", "{\"expectedVersion\":null}",
+            "{\"expectedVersion\":-1}", "{\"expectedVersion\":\"bad\"}", "{\"expectedVersion\":{}}", "{\"expectedVersion\":\"5\"}", "{\"expectedVersion\":5.1}", "{\"expectedVersion\":true}", "{\"expectedVersion\":2147483648}"})
+    void restoreRejectsInvalidBodyWithoutCallingService(String body) throws Exception {
+        mockMvc.perform(post(base + "/" + versionId + "/restore").with(user(ownerId.toString()))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
+        org.mockito.Mockito.verifyNoInteractions(versionService);
     }
 
     private DiagramVersion version(UUID id, int number) {

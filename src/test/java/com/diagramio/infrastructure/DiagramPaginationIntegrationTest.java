@@ -3,6 +3,8 @@ package com.diagramio.infrastructure;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.diagramio.config.ReadCacheConfig;
+import com.diagramio.domain.diagram.DiagramCursor;
+import com.diagramio.domain.diagram.DiagramCursorPage;
 import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramPage;
 import com.diagramio.domain.diagram.DiagramType;
@@ -222,6 +224,93 @@ class DiagramPaginationIntegrationTest {
         assertThat(SqlCapture.SQL.get().getFirst()).containsPattern("\\bdata\\b");
     }
 
+    @Test
+    void cursorPaginationWalksOwnerPagesWithFiltersAndTiesWithoutCountOrOffset() {
+        // Bổ sung 2 sơ đồ có timestamp mới hơn để kiểm tra cả sắp xếp theo thời gian lẫn id tie-breaker
+        insertAt(10, "Orders Latest ERD", "ERD", false, OWNER, "2026-01-03T00:00:00Z");
+        insertAt(11, "Inventory Latest", "UML", false, OWNER, "2026-01-02T00:00:00Z");
+
+        SqlCapture.clear();
+        DiagramCursorPage page1 = diagrams.findByOwnerIdCursor(OWNER, null, "", null, 2);
+        assertCursorIds(page1, 10, 11);
+        assertThat(page1.hasNext()).isTrue();
+        assertThat(page1.nextCursor()).isNotNull();
+        assertCursorOneQuery();
+
+        SqlCapture.clear();
+        DiagramCursorPage page2 = diagrams.findByOwnerIdCursor(OWNER, null, "", page1.nextCursor(), 2);
+        assertCursorIds(page2, 3, 2);
+        assertThat(page2.hasNext()).isTrue();
+        assertCursorOneQuery();
+
+        SqlCapture.clear();
+        DiagramCursorPage page3 = diagrams.findByOwnerIdCursor(OWNER, null, "", page2.nextCursor(), 2);
+        assertCursorIds(page3, 1);
+        assertThat(page3.hasNext()).isFalse();
+        assertThat(page3.nextCursor()).isNull();
+        assertCursorOneQuery();
+
+        // Kết hợp cursor + filter loại + tìm kiếm tên
+        SqlCapture.clear();
+        DiagramCursorPage filtered1 = diagrams.findByOwnerIdCursor(OWNER, DiagramType.ERD, "orders", null, 1);
+        assertCursorIds(filtered1, 10);
+        assertThat(filtered1.hasNext()).isTrue();
+        assertCursorOneQuery();
+
+        SqlCapture.clear();
+        DiagramCursorPage filtered2 = diagrams.findByOwnerIdCursor(
+                OWNER, DiagramType.ERD, "orders", filtered1.nextCursor(), 1);
+        assertCursorIds(filtered2, 1);
+        assertThat(filtered2.hasNext()).isFalse();
+        assertThat(filtered2.nextCursor()).isNull();
+        assertCursorOneQuery();
+    }
+
+    @Test
+    void cursorPaginationWalksPublicDiagramsAndHandlesNullTimestamps() {
+        SqlCapture.clear();
+        DiagramCursorPage pub1 = diagrams.findPublicDiagramsCursor(null, 2);
+        assertCursorIds(pub1, 4, 3);
+        assertThat(pub1.hasNext()).isTrue();
+        assertCursorOneQuery();
+
+        SqlCapture.clear();
+        DiagramCursorPage pub2 = diagrams.findPublicDiagramsCursor(pub1.nextCursor(), 2);
+        assertCursorIds(pub2, 2);
+        assertThat(pub2.hasNext()).isFalse();
+        assertThat(pub2.nextCursor()).isNull();
+        assertCursorOneQuery();
+
+        // Kiểm tra trường hợp updated_at = NULL vì PostgreSQL DESC mặc định đặt NULLS FIRST
+        jdbc.update("UPDATE " + SCHEMA + ".diagrams SET updated_at = NULL WHERE id = ?", id(1));
+        insertAt(5, "Null Updated", "UML", false, OWNER, null);
+
+        List<UUID> walked = new ArrayList<>();
+        DiagramCursor cursor = null;
+        do {
+            SqlCapture.clear();
+            DiagramCursorPage page = diagrams.findByOwnerIdCursor(OWNER, null, "", cursor, 2);
+            assertCursorOneQuery();
+            page.content().forEach(s -> walked.add(s.id()));
+            cursor = page.nextCursor();
+        } while (cursor != null);
+
+        assertThat(walked).containsExactly(id(5), id(1), id(3), id(2));
+    }
+
+    @Test
+    void cursorPaginationRemainsStableWhenRowsInsertedBetweenPages() {
+        DiagramCursorPage page1 = diagrams.findByOwnerIdCursor(OWNER, null, "", null, 2);
+        assertCursorIds(page1, 3, 2);
+
+        // Chèn thêm sơ đồ mới nhất giữa hai lượt gọi trang: cursor vẫn trả đúng phần còn lại, không trùng bản ghi 2
+        insertAt(20, "Inserted Between Pages", "UML", false, OWNER, "2026-02-01T00:00:00Z");
+
+        DiagramCursorPage page2 = diagrams.findByOwnerIdCursor(OWNER, null, "", page1.nextCursor(), 2);
+        assertCursorIds(page2, 1);
+        assertThat(page2.hasNext()).isFalse();
+    }
+
     private void assertOwner(DiagramType type, String title, long... ids) {
         SqlCapture.clear();
         DiagramPage result = diagrams.findByOwnerId(OWNER, type, title, 0, 20);
@@ -236,6 +325,12 @@ class DiagramPaginationIntegrationTest {
                         .toArray(UUID[]::new));
     }
 
+    private void assertCursorIds(DiagramCursorPage result, long... ids) {
+        assertThat(result.content()).extracting(DiagramSummary::id)
+                .containsExactly(java.util.Arrays.stream(ids).mapToObj(DiagramPaginationIntegrationTest::id)
+                        .toArray(UUID[]::new));
+    }
+
     private void assertOneQuery() {
         assertThat(SqlCapture.SQL.get()).hasSize(1);
         assertThat(SqlCapture.SQL.get().getFirst()).startsWith("with filtered")
@@ -243,11 +338,32 @@ class DiagramPaginationIntegrationTest {
                 .doesNotContainPattern("\\bdata\\b");
     }
 
+    private void assertCursorOneQuery() {
+        assertThat(SqlCapture.SQL.get()).hasSize(1);
+        assertThat(SqlCapture.SQL.get().getFirst())
+                .contains("order by updated_at desc, id desc")
+                .contains("limit")
+                .doesNotContain("count(")
+                .doesNotContain("offset")
+                .doesNotContainPattern("\\bdata\\b");
+    }
+
     private void insert(long number, String title, String type, boolean isPublic, UUID owner) {
-        jdbc.update("INSERT INTO " + SCHEMA + ".diagrams "
-                + "(id, title, diagram_type, is_public, owner_id, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                id(number), title, type, isPublic, owner);
+        insertAt(number, title, type, isPublic, owner, "2026-01-01T00:00:00Z");
+    }
+
+    private void insertAt(long number, String title, String type, boolean isPublic, UUID owner, String updatedAtIso) {
+        if (updatedAtIso == null) {
+            jdbc.update("INSERT INTO " + SCHEMA + ".diagrams "
+                    + "(id, title, diagram_type, is_public, owner_id, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', NULL)",
+                    id(number), title, type, isPublic, owner);
+        } else {
+            jdbc.update("INSERT INTO " + SCHEMA + ".diagrams "
+                    + "(id, title, diagram_type, is_public, owner_id, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', CAST(? AS timestamptz))",
+                    id(number), title, type, isPublic, owner, updatedAtIso);
+        }
     }
 
     private static UUID id(long number) { return new UUID(0, number); }

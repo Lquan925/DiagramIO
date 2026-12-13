@@ -22,8 +22,18 @@ public class UserRepositoryAdapter implements UserRepository {
     }
 
     @Override
+    public Optional<User> findByIdWithLock(UUID id) {
+        return jpaRepository.findByIdWithLock(id).map(UserEntity::toDomain);
+    }
+
+    @Override
     public Optional<User> findByEmail(String email) {
         return jpaRepository.findByEmail(email).map(UserEntity::toDomain);
+    }
+
+    @Override
+    public Optional<User> findByEmailWithLock(String email) {
+        return jpaRepository.findByEmailWithLock(email).map(UserEntity::toDomain);
     }
 
     @Override

@@ -96,7 +96,7 @@ class MultiInstanceCacheAndSharingE2eTest {
 
             // Restore on Instance A via edit X-Share-Token -> Instance B immediately serves v1 and incremented version.
             Res restored = send(instanceA, "POST", API + "/diagrams/" + id + "/versions/" + versionId + "/restore",
-                    null, editToken, null);
+                    null, editToken, obj("expectedVersion", v3State.path("version").asInt()));
             assertStatus(restored, 200);
             assertThat(restored.json().path("diagramId").asText()).isEqualTo(id);
             assertThat(restored.json().path("data")).isEqualTo(dataWith("v1"));
