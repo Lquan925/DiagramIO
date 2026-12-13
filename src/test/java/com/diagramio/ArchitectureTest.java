@@ -51,7 +51,7 @@ class ArchitectureTest {
 
     @Test
     void cqrsQueryKhongPhuThuocCommand() {
-        noClasses().that().resideInAPackage("..diagram..")
+        noClasses().that().resideInAnyPackage("..diagram..", "..version..")
                 .and().haveSimpleNameContaining("Query")
                 .should().dependOnClassesThat().haveSimpleNameContaining("Command")
                 .because("nhánh đọc (CQRS Query) không được phụ thuộc nhánh ghi (Command)")
@@ -60,12 +60,13 @@ class ArchitectureTest {
 
     @Test
     void cqrsCommandKhongPhuThuocQueryHayReadModelDanhSach() {
-        noClasses().that().resideInAPackage("..diagram..")
+        noClasses().that().resideInAnyPackage("..diagram..", "..version..")
                 .and().haveSimpleNameContaining("Command")
                 .should().dependOnClassesThat().haveSimpleNameContaining("Query")
                 .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Page")
                 .orShould().dependOnClassesThat().haveSimpleName("DiagramSummary")
                 .orShould().dependOnClassesThat().haveSimpleName("DiagramCursor")
+                .orShould().dependOnClassesThat().haveSimpleName("DiagramVersionSummary")
                 .because("nhánh ghi (CQRS Command) không được phụ thuộc nhánh đọc hay các Read-Model phân trang")
                 .check(classes);
     }

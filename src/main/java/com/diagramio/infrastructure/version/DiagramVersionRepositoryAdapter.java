@@ -1,69 +1,66 @@
 package com.diagramio.infrastructure.version;
 
-import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.version.DiagramVersion;
-import com.diagramio.domain.version.DiagramVersionSummary;
 import com.diagramio.domain.version.DiagramVersionRepository;
+import com.diagramio.domain.version.DiagramVersionSummary;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceException;
-import org.springframework.data.domain.PageRequest;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
+/**
+ * Adapter tổng hợp cho {@link DiagramVersionRepository} (giữ tương thích với integration test),
+ * ủy quyền thao tác ghi sang {@link DiagramVersionCommandRepositoryAdapter} và thao tác đọc sang
+ * {@link DiagramVersionQueryRepositoryAdapter}.
+ */
 @Repository
 public class DiagramVersionRepositoryAdapter implements DiagramVersionRepository {
 
-    private final DiagramVersionJpaRepository jpaRepository;
-    private final EntityManager entityManager;
+    private final DiagramVersionCommandRepositoryAdapter commandAdapter;
+    private final DiagramVersionQueryRepositoryAdapter queryAdapter;
 
+    @Autowired
     public DiagramVersionRepositoryAdapter(DiagramVersionJpaRepository jpaRepository, EntityManager entityManager) {
-        this.jpaRepository = jpaRepository;
-        this.entityManager = entityManager;
+        this(new DiagramVersionCommandRepositoryAdapter(jpaRepository, entityManager),
+                new DiagramVersionQueryRepositoryAdapter(jpaRepository));
+    }
+
+    public DiagramVersionRepositoryAdapter(DiagramVersionCommandRepositoryAdapter commandAdapter,
+                                           DiagramVersionQueryRepositoryAdapter queryAdapter) {
+        this.commandAdapter = Objects.requireNonNull(commandAdapter, "commandAdapter must not be null");
+        this.queryAdapter = Objects.requireNonNull(queryAdapter, "queryAdapter must not be null");
     }
 
     @Override
     public void lockDiagram(UUID diagramId) {
-        jpaRepository.lockDiagramRow(diagramId);
+        commandAdapter.lockDiagram(diagramId);
     }
 
     @Override
     public DiagramVersion save(DiagramVersion version) {
-        // persist (không phải merge): snapshot chỉ được thêm mới, không bao giờ ghi đè
-        DiagramVersionEntity entity = DiagramVersionEntity.fromDomain(version);
-        try {
-            entityManager.persist(entity);
-            entityManager.flush();
-        } catch (PersistenceException ex) {
-            // Lưới an toàn: bình thường lockDiagram đã xếp hàng các yêu cầu nên không trùng số thứ tự
-            if (ex instanceof ConstraintViolationException || ex.getCause() instanceof ConstraintViolationException) {
-                throw new ConflictException("Another version was saved at the same time, please retry");
-            }
-            throw ex;
-        }
-        return entity.toDomain();
+        return commandAdapter.save(version);
     }
 
     @Override
     public List<DiagramVersionSummary> findByDiagramId(UUID diagramId, int page, int size) {
-        return jpaRepository.findByDiagramIdOrderByVersionNumberDesc(diagramId,
-                PageRequest.of(page, size));
+        return queryAdapter.findByDiagramId(diagramId, page, size);
     }
 
     @Override
     public long countByDiagramId(UUID diagramId) {
-        return jpaRepository.countByDiagramId(diagramId);
+        return queryAdapter.countByDiagramId(diagramId);
     }
 
     @Override
     public Optional<DiagramVersion> findByIdAndDiagramId(UUID id, UUID diagramId) {
-        return jpaRepository.findByIdAndDiagramId(id, diagramId).map(DiagramVersionEntity::toDomain);
+        return queryAdapter.findByIdAndDiagramId(id, diagramId);
     }
 
     @Override
     public int maxVersionNumber(UUID diagramId) {
-        return jpaRepository.maxVersionNumber(diagramId);
+        return commandAdapter.maxVersionNumber(diagramId);
     }
 }
