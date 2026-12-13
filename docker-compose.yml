@@ -37,7 +37,7 @@ services:
       - diagramio
 
   minio:
-    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    image: cgr.dev/chainguard/minio:latest
     container_name: diagramio_minio
     restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]
@@ -49,12 +49,6 @@ services:
       - "${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
     networks:
       - diagramio
 
@@ -69,7 +63,7 @@ services:
       redis:
         condition: service_healthy
       minio:
-        condition: service_healthy
+        condition: service_started
     environment:
       # Trong mạng Docker, DB được gọi bằng tên service "postgres" và cổng bên trong 5432
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-diagram_app}

@@ -3,6 +3,7 @@ package com.diagramio.infrastructure.cache;
 import java.time.Duration;
 import java.util.Objects;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 @ConfigurationProperties(prefix = "cache")
 public record ReadCacheProperties(Mode mode, long diagramMaxWeightBytes, Duration diagramTtl,
@@ -20,6 +21,7 @@ public record ReadCacheProperties(Mode mode, long diagramMaxWeightBytes, Duratio
                 DEFAULT_REDIS_CHANNEL, DEFAULT_REDIS_KEY_PREFIX);
     }
 
+    @ConstructorBinding
     public ReadCacheProperties {
         Objects.requireNonNull(mode, "cache.mode is required");
         if (diagramMaxWeightBytes <= 0 || shareMaxEntries <= 0) {

@@ -1,6 +1,7 @@
 package com.diagramio.config;
 
 import com.diagramio.domain.access.DiagramAccess;
+import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.export.DiagramDownloadService;
 import com.diagramio.domain.export.DiagramObjectStorage;
 import com.diagramio.domain.export.ExportJobRepository;
@@ -23,6 +24,12 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties(MinioStorageProperties.class)
 public class ExportConfig {
+
+    @Bean
+    @ConditionalOnMissingBean(DiagramAccess.class)
+    public DiagramAccess diagramAccess(DiagramRepository diagramRepository) {
+        return new DiagramAccess(diagramRepository);
+    }
 
     @Bean
     public ExportRenderer exportRenderer(ObjectMapper objectMapper) {

@@ -123,10 +123,12 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Verify Docker and pre-pull PostgreSQL 15 image
+      - name: Verify Docker and pre-pull PostgreSQL, Redis, and MinIO images
         run: |
           docker info > /dev/null
           docker pull postgres:15-alpine
+          docker pull redis:7.4-alpine
+          docker pull cgr.dev/chainguard/minio:latest
 
       - name: Ensure Maven wrapper is executable
         run: chmod +x mvnw
