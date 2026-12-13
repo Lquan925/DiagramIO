@@ -21,6 +21,43 @@ services:
     networks:
       - diagramio
 
+  redis:
+    image: redis:7.4-alpine
+    container_name: diagramio_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - diagramio
+
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    container_name: diagramio_minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${STORAGE_MINIO_SECRET_KEY:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - diagramio
+
   app:
     build: .
     image: diagramio-app
@@ -28,6 +65,10 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     environment:
       # Trong mạng Docker, DB được gọi bằng tên service "postgres" và cổng bên trong 5432
@@ -44,6 +85,15 @@ services:
       CACHE_DIAGRAM_TTL: ${CACHE_DIAGRAM_TTL:-60s}
       CACHE_SHARE_MAX_ENTRIES: ${CACHE_SHARE_MAX_ENTRIES:-10000}
       CACHE_SHARE_TTL: ${CACHE_SHARE_TTL:-30s}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      STORAGE_MINIO_ENABLED: ${STORAGE_MINIO_ENABLED:-true}
+      STORAGE_MINIO_ENDPOINT: ${STORAGE_MINIO_ENDPOINT:-http://minio:9000}
+      STORAGE_MINIO_PUBLIC_ENDPOINT: ${STORAGE_MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      STORAGE_MINIO_ACCESS_KEY: ${STORAGE_MINIO_ACCESS_KEY:-minioadmin}
+      STORAGE_MINIO_SECRET_KEY: ${STORAGE_MINIO_SECRET_KEY:-minioadmin}
+      STORAGE_MINIO_BUCKET: ${STORAGE_MINIO_BUCKET:-diagramio-exports}
+      STORAGE_MINIO_PRESIGN_TTL: ${STORAGE_MINIO_PRESIGN_TTL:-60s}
     ports:
       - "${APP_PORT:-8080}:8080"
     healthcheck:
@@ -57,6 +107,7 @@ services:
 
 volumes:
   postgres_data:
+  minio_data:
 
 networks:
   diagramio:

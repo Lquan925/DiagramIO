@@ -16,7 +16,16 @@ x-backend: &backend
     APP_HTTP_MAX_REQUEST_BODY_SIZE: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:-8MB}
     SERVER_COMPRESSION_ENABLED: ${SERVER_COMPRESSION_ENABLED:-true}
     SERVER_COMPRESSION_MIN_RESPONSE_SIZE: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:-2KB}
-    CACHE_MODE: disabled
+    CACHE_MODE: ${CACHE_MODE:-redis}
+    REDIS_HOST: redis-cache
+    REDIS_PORT: 6379
+    STORAGE_MINIO_ENABLED: ${STORAGE_MINIO_ENABLED:-true}
+    STORAGE_MINIO_ENDPOINT: http://minio:9000
+    STORAGE_MINIO_PUBLIC_ENDPOINT: http://${MINIO_PUBLIC_HOST:-127.0.0.1}:${MINIO_PORT:-9000}
+    STORAGE_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in the private env file}
+    STORAGE_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in the private env file}
+    STORAGE_MINIO_BUCKET: ${STORAGE_MINIO_BUCKET:-diagramio-exports}
+    STORAGE_MINIO_PRESIGN_TTL: ${STORAGE_MINIO_PRESIGN_TTL:-60s}
     SHARING_DEFAULT_LINK_TTL: ${SHARING_DEFAULT_LINK_TTL:-7d}
     MONITORING_ALLOW_LOCAL: 'false'
     MONITORING_SECRET_TOKEN: ${MONITORING_SECRET_TOKEN:?Set a separate monitoring token}
@@ -39,6 +48,10 @@ x-backend: &backend
   depends_on:
     postgres:
       condition: service_healthy
+    redis-cache:
+      condition: service_healthy
+    minio:
+      condition: service_healthy
 
 services:
   postgres:
@@ -58,6 +71,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  redis-cache:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'no', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    networks: [private]
+    cpus: ${REDIS_CACHE_CPUS:-0.50}
+    mem_limit: ${REDIS_CACHE_MEMORY:-384m}
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+    ports:
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_PORT:-9000}:9000'
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes: [minio_data:/data]
+    networks: [edge, private]
+    cpus: ${MINIO_CPUS:-0.50}
+    mem_limit: ${MINIO_MEMORY:-512m}
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://127.0.0.1:9000/minio/health/live || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
   backend1:
     <<: *backend
     build:
@@ -67,6 +112,10 @@ services:
     <<: *backend
     depends_on:
       postgres:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      minio:
         condition: service_healthy
       backend1:
         condition: service_healthy
@@ -92,6 +141,7 @@ services:
 
 volumes:
   postgres_data:
+  minio_data:
 networks:
   edge: {}
   private:
