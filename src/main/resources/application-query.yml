@@ -1,0 +1,7 @@
+# Profile cho cụm Query instance (xử lý GET, định tuyến giao dịch readOnly=true sang PostgreSQL Read Replica)
+app:
+  cqrs:
+    role: query
+  datasource:
+    replica:
+      enabled: ${APP_DATASOURCE_REPLICA_ENABLED:true}

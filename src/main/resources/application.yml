@@ -12,13 +12,21 @@ spring:
       ddl-auto: validate # Schema do Flyway quản lý, Hibernate chỉ kiểm tra
   flyway:
     enabled: true
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: ${REDIS_TIMEOUT:1s}
 
 server:
   compression:
     enabled: ${SERVER_COMPRESSION_ENABLED:true}
     mime-types: application/json
     min-response-size: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:2KB}
-  # Sau proxy/load balancer: dùng X-Forwarded-Host/Proto để ghép đúng địa chỉ bên ngoài (vd. shareUrl)
+  # Sau proxy và load balancer: dùng X-Forwarded-Host và Proto để ghép đúng địa chỉ bên ngoài như shareUrl
   forward-headers-strategy: framework
 
 springdoc:
@@ -35,12 +43,28 @@ jwt:
 sharing:
   default-link-ttl: ${SHARING_DEFAULT_LINK_TTL:7d}
 
+storage:
+  minio:
+    enabled: ${STORAGE_MINIO_ENABLED:false}
+    endpoint: ${STORAGE_MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${STORAGE_MINIO_PUBLIC_ENDPOINT:}
+    region: ${STORAGE_MINIO_REGION:us-east-1}
+    access-key: ${STORAGE_MINIO_ACCESS_KEY:minioadmin}
+    secret-key: ${STORAGE_MINIO_SECRET_KEY:minioadmin}
+    bucket: ${STORAGE_MINIO_BUCKET:diagramio-exports}
+    presign-ttl: ${STORAGE_MINIO_PRESIGN_TTL:60s}
+    connect-timeout: ${STORAGE_MINIO_CONNECT_TIMEOUT:2s}
+    read-timeout: ${STORAGE_MINIO_READ_TIMEOUT:5s}
+    write-timeout: ${STORAGE_MINIO_WRITE_TIMEOUT:10s}
+
 cache:
   mode: ${CACHE_MODE:disabled}
   diagram-max-weight-bytes: ${CACHE_DIAGRAM_MAX_WEIGHT_BYTES:67108864}
   diagram-ttl: ${CACHE_DIAGRAM_TTL:60s}
   share-max-entries: ${CACHE_SHARE_MAX_ENTRIES:10000}
   share-ttl: ${CACHE_SHARE_TTL:30s}
+  redis-channel: ${CACHE_REDIS_CHANNEL:diagramio:cache:invalidation:v1}
+  redis-key-prefix: ${CACHE_REDIS_KEY_PREFIX:diagramio:cache:}
 
 rate-limit:
   auth:
@@ -93,10 +117,13 @@ cors:
   max-age-seconds: 3600
 
 sample-account:
-  # Hành động với tài khoản mẫu (keep / disable / delete). Mặc định ở dev là keep.
+  # Hành động với tài khoản mẫu gồm keep, disable hoặc delete. Mặc định ở dev là keep.
   action: ${SAMPLE_ACCOUNT_ACTION:keep}
 
 management:
+  health:
+    redis:
+      enabled: ${MANAGEMENT_HEALTH_REDIS_ENABLED:false}
   endpoints:
     web:
       exposure:
@@ -139,6 +166,20 @@ app:
   http:
     # Total HTTP body, separate from DiagramData 2 MiB. Spring MB = 1024*1024 bytes.
     max-request-body-size: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:8MB}
+  cqrs:
+    # Vai trò CQRS của instance: all là mặc định, command luôn dùng Primary, query bật định tuyến Read Replica
+    role: ${APP_CQRS_ROLE:all}
+  datasource:
+    force-primary-path-prefixes:
+      - /api/v1/exports
+    replica:
+      enabled: ${APP_DATASOURCE_REPLICA_ENABLED:false}
+      url: ${SPRING_DATASOURCE_REPLICA_URL:}
+      username: ${SPRING_DATASOURCE_REPLICA_USERNAME:}
+      password: ${SPRING_DATASOURCE_REPLICA_PASSWORD:}
+      maximum-pool-size: ${SPRING_DATASOURCE_REPLICA_HIKARI_MAXIMUM_POOL_SIZE:5}
+      minimum-idle: ${SPRING_DATASOURCE_REPLICA_HIKARI_MINIMUM_IDLE:1}
+      connection-timeout-ms: ${SPRING_DATASOURCE_REPLICA_CONNECTION_TIMEOUT_MS:3000}
 
 resilience4j:
   bulkhead:
@@ -181,8 +222,26 @@ resilience4j:
         ignore-exceptions:
           - com.diagramio.domain.exception.OptimisticLockConflictException
           - com.diagramio.domain.exception.DomainException
+      minio:
+        max-attempts: 3
+        wait-duration: 100ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        randomized-wait-factor: 0.5
+        retry-exceptions:
+          - com.diagramio.domain.exception.StorageUnavailableException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+          - com.diagramio.domain.exception.InvalidInputException
+          - com.diagramio.domain.exception.NotFoundException
+          - com.diagramio.domain.exception.ForbiddenException
+          - com.diagramio.domain.exception.UnauthorizedException
+          - com.diagramio.domain.exception.ConflictException
     instances:
       idempotentRead:
         base-config: idempotent
       minioStorage:
-        base-config: idempotent
+        base-config: minio

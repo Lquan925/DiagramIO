@@ -1,0 +1,3 @@
+mode,read_samples,write_invalidations,total_sql,l1_hits,l1_misses,l2_hits,l2_misses,pub_sent,pub_recv,hit_rate_pct,rps,mean_ms,p50_ms,p95_ms
+disabled,100,3,143,0,0,0,0,0,0,0.00,132.67,7.086,6.360,10.427
+redis,100,3,9,126,11,8,3,3,3,97.81,256.96,3.317,2.611,7.335

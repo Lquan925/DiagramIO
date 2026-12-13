@@ -11,8 +11,10 @@ import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.share.DiagramShare;
+import com.diagramio.domain.share.SharePage;
 import com.diagramio.domain.share.SharedDiagramView;
 import com.diagramio.domain.share.ShareService;
+import com.diagramio.domain.share.ShareStatusFilter;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.media.Schema;
@@ -101,12 +103,13 @@ class DiagramShareControllerTest {
     @WithMockUser(username = USER)
     @DisplayName("Header X-User-Id bị bỏ qua: người dùng luôn lấy từ thông tin đăng nhập")
     void getShares_IgnoresXUserIdHeader() throws Exception {
-        when(shareService.getShares(diagramId, OWNER)).thenReturn(List.of());
+        when(shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20, OWNER))
+                .thenReturn(new SharePage(List.of(), 0));
 
         mockMvc.perform(get("/api/v1/diagrams/" + diagramId + "/shares")
                         .header("X-User-Id", UUID.randomUUID().toString()))
                 .andExpect(status().isOk());
-        verify(shareService).getShares(diagramId, OWNER);
+        verify(shareService).getShares(diagramId, ShareStatusFilter.ALL, 0, 20, OWNER);
     }
 
     @Test
@@ -118,7 +121,7 @@ class DiagramShareControllerTest {
         mockMvc.perform(get("/api/v1/diagrams/" + diagramId + "/shares")
                         .header("X-Share-Token", "edit_token"))
                 .andExpect(status().isUnauthorized());
-        verify(shareService, never()).getShares(any(), any());
+        verify(shareService, never()).getShares(any(), any(), any(Integer.class), any(Integer.class), any());
     }
 
     @Test
@@ -126,14 +129,19 @@ class DiagramShareControllerTest {
     @DisplayName("GET /api/v1/diagrams/{id}/shares khi đã đăng nhập trả về 200 OK")
     void getShares_Authenticated_ReturnsOk() throws Exception {
         DiagramShare share = new DiagramShare(shareId, diagramId, "token123", ShareRole.VIEW, CREATED_AT, EXPIRES_AT);
-        when(shareService.getShares(diagramId, OWNER)).thenReturn(List.of(share));
+        when(shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20, OWNER))
+                .thenReturn(new SharePage(List.of(share), 1));
 
         mockMvc.perform(get("/api/v1/diagrams/" + diagramId + "/shares"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].shareToken").value("token123"))
-                .andExpect(jsonPath("$[0].shareUrl").value("http://localhost/api/v1/shares/token123"))
-                .andExpect(jsonPath("$[0].role").value("view"))
-                .andExpect(jsonPath("$[0].expiresAt").value(EXPIRES_AT.toString()));
+                .andExpect(jsonPath("$.content[0].shareToken").value("token123"))
+                .andExpect(jsonPath("$.content[0].shareUrl").value("http://localhost/api/v1/shares/token123"))
+                .andExpect(jsonPath("$.content[0].role").value("view"))
+                .andExpect(jsonPath("$.content[0].expiresAt").value(EXPIRES_AT.toString()))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1));
     }
 
     @Test
@@ -248,13 +256,52 @@ class DiagramShareControllerTest {
     void ownerListIncludesExpiredAndLegacyExpiry() throws Exception {
         DiagramShare expired = new DiagramShare(shareId, diagramId, "expired", ShareRole.VIEW, CREATED_AT, CREATED_AT);
         DiagramShare legacy = new DiagramShare(UUID.randomUUID(), diagramId, "legacy", ShareRole.VIEW, CREATED_AT, null);
-        when(shareService.getShares(diagramId, OWNER)).thenReturn(List.of(expired, legacy));
+        when(shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20, OWNER))
+                .thenReturn(new SharePage(List.of(expired, legacy), 2));
 
         mockMvc.perform(get("/api/v1/diagrams/{id}/shares", diagramId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].expiresAt").value(CREATED_AT.toString()))
-                .andExpect(jsonPath("$[1].expiresAt").value(org.hamcrest.Matchers.nullValue()));
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].expiresAt").value(CREATED_AT.toString()))
+                .andExpect(jsonPath("$.content[1].expiresAt").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(1));
+    }
+
+    @Test
+    @WithMockUser(username = USER)
+    void ownerListForwardsStatusFilterAndPaging() throws Exception {
+        DiagramShare active = new DiagramShare(shareId, diagramId, "active", ShareRole.EDIT, CREATED_AT, EXPIRES_AT);
+        when(shareService.getShares(diagramId, ShareStatusFilter.ACTIVE, 1, 5, OWNER))
+                .thenReturn(new SharePage(List.of(active), 7));
+
+        mockMvc.perform(get("/api/v1/diagrams/{id}/shares", diagramId)
+                        .param("status", "active")
+                        .param("page", "1")
+                        .param("size", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].shareToken").value("active"))
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(5))
+                .andExpect(jsonPath("$.totalElements").value(7))
+                .andExpect(jsonPath("$.totalPages").value(2));
+    }
+
+    @Test
+    @WithMockUser(username = USER)
+    void ownerListRejectsInvalidStatusOrOutOfBoundsPaging() throws Exception {
+        mockMvc.perform(get("/api/v1/diagrams/{id}/shares", diagramId)
+                        .param("status", "unknown"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        when(shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 101, OWNER))
+                .thenThrow(new InvalidInputException("page must be non-negative and size must be between 1 and 100"));
+        mockMvc.perform(get("/api/v1/diagrams/{id}/shares", diagramId)
+                        .param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
     }
 
     @Test

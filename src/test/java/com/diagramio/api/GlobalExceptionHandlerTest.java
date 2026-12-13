@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.exception.StorageUnavailableException;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -41,6 +42,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/duplicate")
         void duplicate() {
             throw new DataIntegrityViolationException("duplicate key value violates unique constraint \"users_email_key\"");
+        }
+
+        @GetMapping("/storage-down")
+        void storageDown() {
+            throw new StorageUnavailableException("Object storage is temporarily unavailable");
         }
 
         @GetMapping("/needs-param")
@@ -128,5 +134,13 @@ class GlobalExceptionHandlerTest {
                 .andExpect(header().string("Retry-After", "5"))
                 .andExpect(jsonPath("$.status").value(503))
                 .andExpect(jsonPath("$.path").value("/circuit-open"));
+    }
+
+    @Test
+    void serviceUnavailableExceptionBecomes503() throws Exception {
+        mockMvc.perform(get("/storage-down"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.message").value("Object storage is temporarily unavailable"));
     }
 }

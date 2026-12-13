@@ -5,7 +5,7 @@ x-backend: &backend
   restart: unless-stopped
   environment: &backend-env
     SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
-    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-diagram_multi}
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-primary:5432/${POSTGRES_DB:-diagram_multi}
     SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-diagram}
     SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the private env file}
     SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL_MAX:-5}
@@ -16,7 +16,16 @@ x-backend: &backend
     APP_HTTP_MAX_REQUEST_BODY_SIZE: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:-8MB}
     SERVER_COMPRESSION_ENABLED: ${SERVER_COMPRESSION_ENABLED:-true}
     SERVER_COMPRESSION_MIN_RESPONSE_SIZE: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:-2KB}
-    CACHE_MODE: disabled
+    CACHE_MODE: ${CACHE_MODE:-redis}
+    REDIS_HOST: redis-cache
+    REDIS_PORT: 6379
+    STORAGE_MINIO_ENABLED: ${STORAGE_MINIO_ENABLED:-true}
+    STORAGE_MINIO_ENDPOINT: http://minio:9000
+    STORAGE_MINIO_PUBLIC_ENDPOINT: http://${MINIO_PUBLIC_HOST:-127.0.0.1}:${MINIO_PORT:-9000}
+    STORAGE_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in the private env file}
+    STORAGE_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in the private env file}
+    STORAGE_MINIO_BUCKET: ${STORAGE_MINIO_BUCKET:-diagramio-exports}
+    STORAGE_MINIO_PRESIGN_TTL: ${STORAGE_MINIO_PRESIGN_TTL:-60s}
     SHARING_DEFAULT_LINK_TTL: ${SHARING_DEFAULT_LINK_TTL:-7d}
     MONITORING_ALLOW_LOCAL: 'false'
     MONITORING_SECRET_TOKEN: ${MONITORING_SECRET_TOKEN:?Set a separate monitoring token}
@@ -37,20 +46,43 @@ x-backend: &backend
     retries: 20
     start_period: 90s
   depends_on:
-    postgres:
+    postgres-primary:
       condition: service_healthy
+    redis-cache:
+      condition: service_healthy
+    minio:
+      condition: service_started
 
 services:
-  postgres:
+  postgres-primary:
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-diagram_multi}
       POSTGRES_USER: ${POSTGRES_USER:-diagram}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-    command: ['postgres', '-c', 'max_connections=${POSTGRES_MAX_CONNECTIONS:-50}']
-    volumes: [postgres_data:/var/lib/postgresql/data]
-    networks: [private]
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER:-replicator}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Set POSTGRES_REPLICATION_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-50}
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - hot_standby=on
+      - -c
+      - wal_keep_size=256MB
+    volumes:
+      - postgres_primary_data:/var/lib/postgresql/data
+      - ./postgres/init-primary.sh:/docker-entrypoint-initdb.d/01-init-replication.sh:ro
+    networks:
+      private:
+        aliases: [postgres]
     cpus: ${POSTGRES_CPUS:-1.0}
     mem_limit: ${POSTGRES_MEMORY:-1024m}
     healthcheck:
@@ -58,18 +90,103 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-  backend1:
+
+  postgres-replica:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/usr/local/bin/start-replica.sh']
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-diagram_multi}
+      POSTGRES_USER: ${POSTGRES_USER:-diagram}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PRIMARY_HOST: postgres-primary
+      POSTGRES_PRIMARY_PORT: '5432'
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER:-replicator}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Set POSTGRES_REPLICATION_PASSWORD}
+      POSTGRES_MAX_CONNECTIONS: ${POSTGRES_MAX_CONNECTIONS:-50}
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./postgres/start-replica.sh:/usr/local/bin/start-replica.sh:ro
+    networks: [private]
+    cpus: ${POSTGRES_REPLICA_CPUS:-1.0}
+    mem_limit: ${POSTGRES_REPLICA_MEMORY:-1024m}
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" && psql -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -tAc "SELECT pg_is_in_recovery();" | grep -qx t',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  redis-cache:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'no', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    networks: [private]
+    cpus: ${REDIS_CACHE_CPUS:-0.50}
+    mem_limit: ${REDIS_CACHE_MEMORY:-384m}
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+    ports:
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_PORT:-9000}:9000'
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes: [minio_data:/data]
+    networks: [edge, private]
+    cpus: ${MINIO_CPUS:-0.50}
+    mem_limit: ${MINIO_MEMORY:-512m}
+
+  backend-command:
     <<: *backend
     build:
       context: ../..
       dockerfile: Dockerfile
-  backend2:
+    environment:
+      <<: *backend-env
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE_COMMAND:-command}
+      APP_CQRS_ROLE: command
+      APP_DATASOURCE_REPLICA_ENABLED: 'false'
+
+  backend-query:
     <<: *backend
+    environment:
+      <<: *backend-env
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE_QUERY:-query}
+      APP_CQRS_ROLE: query
+      APP_DATASOURCE_REPLICA_ENABLED: 'true'
+      SPRING_DATASOURCE_REPLICA_URL: jdbc:postgresql://postgres-replica:5432/${POSTGRES_DB:-diagram_multi}
+      SPRING_DATASOURCE_REPLICA_USERNAME: ${POSTGRES_USER:-diagram}
+      SPRING_DATASOURCE_REPLICA_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the private env file}
+      SPRING_DATASOURCE_REPLICA_HIKARI_MAXIMUM_POOL_SIZE: ${DB_REPLICA_POOL_MAX:-5}
+      SPRING_DATASOURCE_REPLICA_HIKARI_MINIMUM_IDLE: ${DB_REPLICA_POOL_MIN_IDLE:-1}
     depends_on:
-      postgres:
+      postgres-primary:
         condition: service_healthy
-      backend1:
+      postgres-replica:
         condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      backend-command:
+        condition: service_healthy
+
   nginx:
     image: nginx:1.28-alpine
     restart: unless-stopped
@@ -79,9 +196,9 @@ services:
     cpus: ${NGINX_CPUS:-0.25}
     mem_limit: ${NGINX_MEMORY:-128m}
     depends_on:
-      backend1:
+      backend-command:
         condition: service_healthy
-      backend2:
+      backend-query:
         condition: service_healthy
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1/api/v1/health || exit 1']
@@ -111,9 +228,9 @@ services:
     cpus: ${PROMETHEUS_CPUS:-0.5}
     mem_limit: ${PROMETHEUS_MEMORY:-256m}
     depends_on:
-      backend1:
+      backend-command:
         condition: service_healthy
-      backend2:
+      backend-query:
         condition: service_healthy
   grafana:
     image: grafana/grafana:11.4.0
@@ -134,7 +251,9 @@ services:
       - prometheus
 
 volumes:
-  postgres_data:
+  postgres_primary_data:
+  postgres_replica_data:
+  minio_data:
   prometheus_data:
   grafana_data:
 networks:

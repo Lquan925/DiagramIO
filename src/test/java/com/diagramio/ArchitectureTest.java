@@ -21,7 +21,10 @@ class ArchitectureTest {
                         "org.springframework..",
                         "jakarta.persistence..",
                         "jakarta.servlet..",
-                        "org.hibernate..")
+                        "org.hibernate..",
+                        "io.minio..",
+                        "org.springframework.data.redis..",
+                        "io.lettuce..")
                 .because("tầng nghiệp vụ chỉ được dùng Java thuần")
                 .check(classes);
     }
@@ -46,6 +49,28 @@ class ArchitectureTest {
     void infrastructureKhongGoiApi() {
         noClasses().that().resideInAPackage("..infrastructure..")
                 .should().dependOnClassesThat().resideInAPackage("..api..")
+                .check(classes);
+    }
+
+    @Test
+    void cqrsQueryKhongPhuThuocCommand() {
+        noClasses().that().resideInAnyPackage("..diagram..", "..version..")
+                .and().haveSimpleNameContaining("Query")
+                .should().dependOnClassesThat().haveSimpleNameContaining("Command")
+                .because("nhánh đọc (CQRS Query) không được phụ thuộc nhánh ghi (Command)")
+                .check(classes);
+    }
+
+    @Test
+    void cqrsCommandKhongPhuThuocQueryHayReadModelDanhSach() {
+        noClasses().that().resideInAnyPackage("..diagram..", "..version..")
+                .and().haveSimpleNameContaining("Command")
+                .should().dependOnClassesThat().haveSimpleNameContaining("Query")
+                .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Page")
+                .orShould().dependOnClassesThat().haveSimpleName("DiagramSummary")
+                .orShould().dependOnClassesThat().haveSimpleName("DiagramCursor")
+                .orShould().dependOnClassesThat().haveSimpleName("DiagramVersionSummary")
+                .because("nhánh ghi (CQRS Command) không được phụ thuộc nhánh đọc hay các Read-Model phân trang")
                 .check(classes);
     }
 }

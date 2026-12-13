@@ -8,11 +8,19 @@ import com.diagramio.api.diagram.dto.UpdateDiagramRequest;
 import com.diagramio.api.dto.ErrorResponse;
 import com.diagramio.config.OpenApiConfig;
 import com.diagramio.domain.access.Caller;
+import com.diagramio.domain.diagram.CreateDiagramCommand;
+import com.diagramio.domain.diagram.DeleteDiagramCommand;
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCommandService;
 import com.diagramio.domain.diagram.DiagramCursor;
 import com.diagramio.domain.diagram.DiagramData;
-import com.diagramio.domain.diagram.DiagramService;
+import com.diagramio.domain.diagram.DiagramQueryService;
 import com.diagramio.domain.diagram.DiagramType;
+import com.diagramio.domain.diagram.OwnerDiagramsCursorQuery;
+import com.diagramio.domain.diagram.OwnerDiagramsQuery;
+import com.diagramio.domain.diagram.PublicDiagramsCursorQuery;
+import com.diagramio.domain.diagram.PublicDiagramsQuery;
+import com.diagramio.domain.diagram.UpdateDiagramCommand;
 import com.diagramio.domain.exception.InvalidInputException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -46,10 +54,12 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
 public class DiagramController {
 
-    private final DiagramService diagramService;
+    private final DiagramCommandService commandService;
+    private final DiagramQueryService queryService;
 
-    public DiagramController(DiagramService diagramService) {
-        this.diagramService = diagramService;
+    public DiagramController(DiagramCommandService commandService, DiagramQueryService queryService) {
+        this.commandService = commandService;
+        this.queryService = queryService;
     }
 
     @GetMapping
@@ -72,11 +82,15 @@ public class DiagramController {
         if (useCursorPagination(page, cursor, pagination)) {
             DiagramCursor parsedCursor = DiagramCursor.decodeOptional(cursor);
             return DiagramPageResponse.fromCursor(
-                    diagramService.getDiagramsByOwnerCursor(ownerId, typeFilter, title, parsedCursor, size), size);
+                    queryService.getDiagramsByOwnerCursor(
+                            new OwnerDiagramsCursorQuery(ownerId, typeFilter, title, parsedCursor, size)),
+                    size);
         }
         int resolvedPage = page == null ? 0 : page;
         return DiagramPageResponse.fromOffset(
-                diagramService.getDiagramsByOwner(ownerId, typeFilter, title, resolvedPage, size), resolvedPage, size);
+                queryService.getDiagramsByOwner(
+                        new OwnerDiagramsQuery(ownerId, typeFilter, title, resolvedPage, size)),
+                resolvedPage, size);
     }
 
     @PostMapping
@@ -87,11 +101,8 @@ public class DiagramController {
     public ResponseEntity<DiagramResponse> create(
             @Valid @RequestBody CreateDiagramRequest request,
             @CurrentUser UUID ownerId) {
-        Diagram diagram = new Diagram();
-        diagram.setTitle(request.title());
-        diagram.setDiagramType(DiagramType.from(request.diagramType()));
-        diagram.setOwnerId(ownerId);
-        Diagram created = diagramService.createDiagram(diagram);
+        Diagram created = commandService.createDiagram(
+                new CreateDiagramCommand(request.title(), DiagramType.from(request.diagramType()), ownerId));
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.getId())
@@ -114,11 +125,11 @@ public class DiagramController {
         if (useCursorPagination(page, cursor, pagination)) {
             DiagramCursor parsedCursor = DiagramCursor.decodeOptional(cursor);
             return DiagramPageResponse.fromCursor(
-                    diagramService.getPublicDiagramsCursor(parsedCursor, size), size);
+                    queryService.getPublicDiagramsCursor(new PublicDiagramsCursorQuery(parsedCursor, size)), size);
         }
         int resolvedPage = page == null ? 0 : page;
         return DiagramPageResponse.fromOffset(
-                diagramService.getPublicDiagrams(resolvedPage, size), resolvedPage, size);
+                queryService.getPublicDiagrams(new PublicDiagramsQuery(resolvedPage, size)), resolvedPage, size);
     }
 
     @GetMapping("/{id}")
@@ -130,7 +141,7 @@ public class DiagramController {
     @ApiResponse(responseCode = "404", description = "Không tìm thấy sơ đồ",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public DiagramResponse getById(@PathVariable UUID id, Caller caller) {
-        return DiagramResponse.from(diagramService.getDiagramById(id, caller));
+        return DiagramResponse.from(queryService.getDiagramById(id, caller));
     }
 
     @PutMapping("/{id}")
@@ -148,11 +159,15 @@ public class DiagramController {
             @PathVariable UUID id,
             @Valid @RequestBody UpdateDiagramRequest request,
             Caller caller) {
-        return DiagramResponse.from(diagramService.updateDiagram(
-                id, request.title(), DiagramType.from(request.diagramType()),
-                DiagramData.of(request.data().toString()),
-                request.isPublic(),
-                caller, request.version()));
+        return DiagramResponse.from(commandService.updateDiagram(
+                new UpdateDiagramCommand(
+                        id,
+                        request.title(),
+                        DiagramType.from(request.diagramType()),
+                        DiagramData.of(request.data().toString()),
+                        request.isPublic(),
+                        caller,
+                        request.version())));
     }
 
     @DeleteMapping("/{id}")
@@ -164,7 +179,7 @@ public class DiagramController {
     @ApiResponse(responseCode = "404", description = "Không tìm thấy sơ đồ",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public ResponseEntity<Void> delete(@PathVariable UUID id, Caller caller) {
-        diagramService.deleteDiagram(id, caller);
+        commandService.deleteDiagram(new DeleteDiagramCommand(id, caller));
         return ResponseEntity.noContent().build();
     }
 

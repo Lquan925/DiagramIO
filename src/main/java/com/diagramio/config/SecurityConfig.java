@@ -146,6 +146,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/diagrams/*").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/diagrams/*/download-url").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/exports/*").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new HttpBodyLimitFilter(bodyProperties.maxRequestBodySize().toBytes(), objectMapper),
                         UsernamePasswordAuthenticationFilter.class)

@@ -186,6 +186,8 @@ Một số việc thường làm khác:
 
 `POST /api/v1/diagrams/{id}/shares` nhận thêm `expiresAt` dạng ISO-8601 UTC. Bỏ qua hoặc gửi `null` thì link mới hết hạn sau `SHARING_DEFAULT_LINK_TTL` (mặc định `7d`); thời điểm chỉ định phải lớn hơn thời gian hiện tại. Response tạo, liệt kê và đổi quyền trả thêm `expiresAt`.
 
+`GET /api/v1/diagrams/{id}/shares` trả `PageResponse<ShareResponse>` (sắp xếp `created_at DESC, id DESC`), hỗ trợ `status=all|active|expired` (mặc định `all`), `page` (từ `0`), `size` (`1..100`, mặc định `20`). Link cũ `expires_at = NULL` thuộc nhóm `active`.
+
 Migration V4 giữ `expires_at = NULL` cho link cũ: các link này tiếp tục không hết hạn để tránh làm hỏng liên kết đã phát hành. Đổi quyền không gia hạn link. Chủ sở hữu vẫn xem và thu hồi được link hết hạn. Tại `now >= expiresAt`, URL chia sẻ trả 404; header `X-Share-Token` không còn cấp quyền, nhưng quyền độc lập từ JWT hoặc sơ đồ công khai vẫn được giữ.
 
 ### Cache đọc một instance
@@ -194,26 +196,28 @@ Cache Caffeine nằm ở tầng infrastructure, không cache response hay kết 
 
 | Biến cấu hình | Mặc định | Ý nghĩa |
 |---|---|---|
-| `CACHE_MODE` | `disabled` | `local` để bật; chỉ dùng với **một instance**, không có tiến trình khác ghi trực tiếp CSDL |
+| `CACHE_MODE` | `disabled` | `local` cho **1 instance**; `redis` để đồng bộ L2 + Pub/Sub invalidation khi chạy **nhiều instance**; `disabled` để tắt |
 | `CACHE_DIAGRAM_MAX_WEIGHT_BYTES` | `67108864` | 64 MiB trọng số ước lượng: 512 byte metadata + 2 byte mỗi ký tự JSON/tên, không phải giới hạn toàn bộ JVM heap |
 | `CACHE_DIAGRAM_TTL` | `60s` | Thời gian tối đa giữ sơ đồ từ lúc nạp, không kéo dài khi đọc |
 | `CACHE_SHARE_MAX_ENTRIES` | `10000` | Số token tối đa trong cache |
 | `CACHE_SHARE_TTL` | `30s` | TTL token, luôn bị giới hạn thêm bởi thời gian còn lại của link |
+| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Địa chỉ Redis dùng khi `CACHE_MODE=redis` |
+| `CACHE_REDIS_CHANNEL`, `CACHE_REDIS_KEY_PREFIX` | `diagramio:cache:invalidation:v1`, `diagramio:cache:` | Kênh Pub/Sub invalidation và tiền tố khóa L2 Redis |
 
 Khóa sơ đồ là UUID; token dùng khóa SHA-256 trong cache riêng. Không đưa danh tính người gọi vào khóa, không ghi token ra log. Giá trị sơ đồ được sao chép khi vào/ra cache để sửa thất bại không thay đổi dữ liệu cache; metadata link là bất biến. Dữ liệu token vẫn được kiểm tra hết hạn bằng đồng hồ UTC trên mọi lần sử dụng, kể cả cache hit.
 
 | Thay đổi | Xử lý cache sau commit thành công |
 |---|---|
 | Sửa nội dung/metadata, công khai/riêng tư, restore | Xóa sơ đồ theo UUID |
-| Xóa sơ đồ | Xóa sơ đồ và toàn bộ cache token vì database xóa cascade các link |
+| Xóa sơ đồ | Xóa sơ đồ theo UUID và các token thuộc sơ đồ đó; giữ nguyên token của sơ đồ khác |
 | Tạo link | Xóa đúng khóa SHA-256 của token vừa lưu, giữ nguyên các token khác |
-| Đổi quyền, thu hồi | Xóa toàn bộ cache token; tránh cần thêm reverse index không giới hạn |
+| Đổi quyền, thu hồi | Xóa đúng entry cache của link theo `shareId`, giữ nguyên các token khác |
 | Hết hạn link | Entry tự hết hạn; kiểm tra đồng hồ vẫn chặn quyền nếu entry chưa được dọn |
 | Rollback | Không công bố dữ liệu chưa commit, không xóa cache vì thay đổi thất bại |
 
-Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Tác vụ nạp cache khi miss theo dõi trạng thái in-flight theo từng khóa và thử lại tối đa 1 lần nếu có invalidation xảy ra trong lúc SELECT, ngăn nạp lại dữ liệu cũ mà không bị livelock dưới tải ghi cao. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
+Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Nhiều request miss đồng thời trên cùng một khóa được gom (singleflight) thành một truy vấn CSDL duy nhất và mỗi caller vẫn nhận bản sao `Diagram` độc lập; tác vụ nạp theo dõi invalidation đúng phạm vi (theo khóa sơ đồ, `shareId` hoặc `diagramId`) và thử lại tối đa 1 lần để không nạp dữ liệu cũ mà không gây livelock dưới tải ghi cao. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
 
-**Nhiều instance phải để `CACHE_MODE=disabled` trên tất cả instance.** TTL ngắn không thay thế đồng bộ invalidation; chỉ thêm Redis cũng chưa giải quyết được race khi nạp cache. Kiểm thử đồng bộ cache khi chạy nhiều instance được thực hiện ở pha sau; cơ chế bypass transaction, xóa sau commit và xóa cache sau restore trên một instance đã được tích hợp và kiểm thử.
+**Khi không dùng `redis`, nhiều instance bắt buộc để `CACHE_MODE=disabled` trên tất cả instance** (không dùng `local` cho nhiều instance). Khi bật `CACHE_MODE=redis`, `RedisCacheBackplane` chia sẻ bản chụp qua Redis L2 (không bao giờ lưu `shareToken` thô vào Redis, chỉ lưu khóa SHA-256 + metadata) và đồng bộ xóa L1 liên instance theo phạm vi qua Redis Pub/Sub, đồng thời fail-open về PostgreSQL nếu Redis tạm gián đoạn. Cơ chế bypass transaction, xóa sau commit, xóa cache sau restore trên một instance và hành vi nhiều instance đã được kiểm thử tự động (`MultiInstanceCacheAndSharingE2eTest`, `MultiInstanceRedisCacheE2eTest`) và thực nghiệm qua Nginx.
 
 ### Đo đọc lặp với và không có cache
 
@@ -238,7 +242,25 @@ Kết quả ngày 16/11/2026 trên Windows, JDK 21.0.4, PostgreSQL `15-alpine` q
 
 Trong 1.000 lượt hot-read, SQL giảm từ 1.600 xuống 0 (100%); mean giảm khoảng 55–78%, p95 giảm khoảng 52–78%. Đây là số đo quan sát của một lượt so sánh, gồm chi phí HTTP/serialize và mạng Docker cục bộ, không phải cam kết độ trễ production.
 
-Kiểm tra: `./mvnw -q -Dcache.mode=local test` qua toàn bộ regression hiện có; `./mvnw -q -Dtest=ShareExpiryMigrationTest test` xác nhận nâng schema V3 → V4 giữ nguyên link cũ và `expires_at = NULL`. Tổng báo cáo Surefire: 543 tests, không lỗi và không skip. Test cache có owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, đổi quyền/thu hồi, chuyển riêng tư, restore, xóa cascade, rollback và race khi nạp lại cache; kiểm thử đồng bộ cache khi chạy nhiều instance được để sang pha sau.
+Kiểm tra một instance: `ReadCacheTest`, `ReadCacheAdaptersTest`, `ReadCacheE2eTest` (với `-Dcache.mode=local`), `RestoreAtomicityIntegrationTest` và `ShareExpiryMigrationTest` xác nhận owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, giữ link cũ `expires_at = NULL` khi nâng V3 → V4, đổi quyền/thu hồi, chuyển riêng tư, restore, xóa cascade, rollback và race khi nạp lại cache.
+
+### Kiểm chứng cache và chia sẻ trên nhiều instance
+
+- **Test tự động hai instance (`MultiInstanceCacheAndSharingE2eTest`):** khởi chạy hai instance Spring Boot độc lập nối chung một PostgreSQL Testcontainer:
+  - Khi `CACHE_MODE=disabled` trên cả hai instance: thao tác sửa nội dung, restore qua `X-Share-Token`, chuyển công khai/riêng tư, đổi quyền link (`edit` ↔ `view`), thu hồi link, hết hạn link, link cũ không thời hạn (`expires_at = NULL`) và xóa sơ đồ trên instance A được instance B phản ánh ngay ở request kế tiếp.
+  - Khi bật `CACHE_MODE=local` trên cả hai instance: xác nhận instance B vẫn trả dữ liệu cũ và token đã thu hồi từ cache cục bộ của chính nó cho tới hết TTL, chứng minh bắt buộc phải để `CACHE_MODE=disabled` khi chưa có đồng bộ invalidation liên instance.
+- **Thực nghiệm cụm Compose + Nginx (`deploy/multi-instance/compose.yml`):** ngày 30/11/2026 dựng đầy đủ `postgres`, `backend1`, `backend2` (`CACHE_MODE=disabled`) và `nginx` trên cổng `127.0.0.1:8088`, chạy kiểm thử HTTP qua load balancer. Log Nginx xác nhận request luân phiên qua cả hai upstream (`172.22.0.3:8080` và `172.22.0.4:8080`), `shareUrl` giữ đúng host/port qua `X-Forwarded-*`, `/actuator/prometheus` bị chặn `404` tại Nginx, và toàn bộ luồng restore, đổi quyền, thu hồi, chuyển riêng tư, xóa sơ đồ nhất quán giữa hai backend.
+
+### Offload lưu trữ qua Valet Key (MinIO), ACL và Cache Redis nhiều instance
+
+- **Anti-Corruption Layer (ACL):** Tầng `domain` giữ thuần Java qua các port `ExportRenderer`, `ExportStorage`, `DiagramObjectStorage`, `ExportJobRepository`; tầng `infrastructure` bọc render `JSON`/`SVG`/`PNG` (thuần Java, không phụ thuộc native `java.awt`/X11) và MinIO SDK (`MinioExportStorageAdapter` với client nội bộ + client ký URL công khai).
+- **Valet Key (Pre-signed URL GET):**
+  - `GET /api/v1/diagrams/{id}/download-url?format=json|svg|png`: kiểm tra quyền qua `DiagramAccess` rồi cấp Pre-signed URL ngắn hạn (mặc định `60s`, tối đa `300s`, chỉ cho phép `GET`) để client tải trực tiếp từ MinIO.
+  - `GET /api/v1/exports/{jobId}`: tra trạng thái job và cấp Pre-signed URL khi job `COMPLETED` (không lộ `objectKey`), tái kiểm tra quyền xem sơ đồ hiện tại trên mọi lượt gọi.
+  - Bật bằng `STORAGE_MINIO_ENABLED=true`, `STORAGE_MINIO_ENDPOINT`, `STORAGE_MINIO_PUBLIC_ENDPOINT`, `STORAGE_MINIO_ACCESS_KEY`, `STORAGE_MINIO_SECRET_KEY`, `STORAGE_MINIO_BUCKET`, `STORAGE_MINIO_PRESIGN_TTL`. Đã cấu hình sẵn dịch vụ `minio` và `redis`/`redis-cache` trong `docker-compose.yml` và `deploy/multi-instance/compose.yml`.
+- **Thực nghiệm 3 (`Experiment3ValetKeyAndRedisBenchmarkTest`):** đo trực tiếp trên `postgres:15-alpine`, `redis:7.4-alpine`, `cgr.dev/chainguard/minio:latest` (chi tiết tại [docs/bao-cao-thuc-nghiem-3-valet-key-cache.md](docs/bao-cao-thuc-nghiem-3-valet-key-cache.md)):
+  - Tải sơ đồ ~1,9 MB (40 mẫu tuần tự & 10 luồng đồng thời): băng thông qua Spring Boot giảm từ `75.997.080 B` xuống `28.234 B` (**offload 99,963%** sang MinIO).
+  - Cache nhiều instance (`disabled` → `redis`, 100 lượt đọc luân phiên + 3 lượt ghi): SQL giảm từ `143` xuống `9` (**-93,71%**), hit-rate tổng L1+L2 đạt **97,81%**, thông lượng tăng từ `132,67` lên `256,96 req/s` (**+93,68%**), độ trễ mean giảm từ `7,086 ms` xuống `3,317 ms`.
 
 ### Truy vấn danh sách và index — phần Quân
 
@@ -383,6 +405,7 @@ Baseline cố ý chưa tối ưu. Các hướng dưới đây đều đo đượ
 - [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản và chia sẻ.
 - [docs/huong-dan-giam-sat-metrics.md](docs/huong-dan-giam-sat-metrics.md): hướng dẫn giám sát hệ thống với Prometheus Metrics & Spring Boot Actuator (thời gian phản hồi, tỷ lệ lỗi, connection pool HikariCP).
 - [docs/bao-cao-cursor-pagination.md](docs/bao-cao-cursor-pagination.md): báo cáo đo hiệu năng và `EXPLAIN ANALYZE` so sánh Offset + `count(*)` với Keyset Cursor pagination, dữ liệu đo tại [docs/performance/cursor](docs/performance/cursor).
+- [docs/bao-cao-thuc-nghiem-3-valet-key-cache.md](docs/bao-cao-thuc-nghiem-3-valet-key-cache.md): báo cáo Thực nghiệm 3 về ACL, Valet Key (MinIO) và đồng bộ Redis `ReadCache` nhiều instance, dữ liệu đo tại [docs/performance/experiment3](docs/performance/experiment3).
 
 ### Restore với kiểm tra version client
 
