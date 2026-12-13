@@ -60,7 +60,7 @@ def verify(output):
             (tmp/'cert.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
             (tmp/'key.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
             (tmp/'queue-secret.txt').write_text('a'*64,encoding='utf-8')
-            env=os.environ.copy()
+            env=os.environ.copy(); env['POSTGRES_REPLICATION_PASSWORD']='synthetic-replication-password'
             env['REDIS_QUEUE_PASSWORD_FILE']=str(tmp/'queue-secret.txt')
             env.update(POSTGRES_PASSWORD='synthetic-only',JWT_SECRET='synthetic-test-secret-not-a-real-token',MONITORING_SECRET_TOKEN='synthetic-monitoring',TLS_CERT_FILE=str(tmp/'cert.pem'),TLS_KEY_FILE=str(tmp/'key.pem'))
             for tls in (False,True):
@@ -70,7 +70,7 @@ def verify(output):
                 completed=subprocess.run(args,env=env,capture_output=True,text=True,check=True)
                 model=json.loads(completed.stdout)
                 assert model['networks']['private']['internal'] is True
-                for service in ('backend1','backend2','postgres'):
+                for service in ('backend-command','backend-query','postgres-primary','postgres-replica','redis-queue'):
                     assert not model['services'][service].get('ports'),service
                     assert set(model['services'][service]['networks'])=={'private'}
                 nginx=model['services']['nginx']
@@ -87,7 +87,7 @@ def verify(output):
             created=[]; network_created=False
             try:
                 run('network','create','--internal',net); network_created=True
-                run('run','-d','--name',backend,'--network',net,'--network-alias','backend1','--network-alias','backend2',
+                run('run','-d','--name',backend,'--network',net,'--network-alias','backend-command','--network-alias','backend-query',
                     '-v',str(tmp/'backend.py')+':/fixture/backend.py:ro','python:3.12-alpine','python','/fixture/backend.py')
                 created.append(backend)
                 # A separate edge network permits loopback-published test ports.
@@ -138,7 +138,7 @@ def verify(output):
                     check('HTTPS '+path,path,status,tls=True)
                 check('HTTPS body-over-8MiB','/api/v1/probe',413,method='POST',headers={'Content-Length':str(8*1024*1024+1)},tls=True)
                 # Monitoring bypasses Gateway only on private network.
-                direct=run('exec',backend,'python','-c',"import urllib.request; print(urllib.request.urlopen('http://backend1:8080/actuator/prometheus').status)")
+                direct=run('exec',backend,'python','-c',"import urllib.request; print(urllib.request.urlopen('http://backend-command:8080/actuator/prometheus').status)")
                 assert direct.stdout.strip()=='200'
                 passed('private-monitoring-path','synthetic internal actuator reachable; Gateway blocks actuator; real Prometheus not tested')
                 run('stop',backend)

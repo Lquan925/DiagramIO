@@ -1,11 +1,16 @@
 package com.diagramio.domain.access;
 
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCommandRepository;
+import com.diagramio.domain.diagram.DiagramQueryRepository;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.exception.DiagramNotFoundException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.UnauthorizedException;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Một chỗ duy nhất trả lời "sơ đồ có tồn tại không và người gọi có quyền không" cho mọi module,
@@ -18,10 +23,22 @@ import java.util.UUID;
  */
 public class DiagramAccess {
 
-    private final DiagramRepository diagramRepository;
+    private final Function<UUID, Optional<Diagram>> diagramFinder;
 
     public DiagramAccess(DiagramRepository diagramRepository) {
-        this.diagramRepository = diagramRepository;
+        this(Objects.requireNonNull(diagramRepository, "diagramRepository must not be null")::findById);
+    }
+
+    public DiagramAccess(DiagramCommandRepository commandRepository) {
+        this(Objects.requireNonNull(commandRepository, "commandRepository must not be null")::findById);
+    }
+
+    public DiagramAccess(DiagramQueryRepository queryRepository) {
+        this(Objects.requireNonNull(queryRepository, "queryRepository must not be null")::findById);
+    }
+
+    private DiagramAccess(Function<UUID, Optional<Diagram>> diagramFinder) {
+        this.diagramFinder = Objects.requireNonNull(diagramFinder, "diagramFinder must not be null");
     }
 
     /** Đọc sơ đồ và kiểm tra quyền; trả về sơ đồ nếu được phép. */
@@ -29,7 +46,7 @@ public class DiagramAccess {
         if (diagramId == null) {
             throw new DiagramNotFoundException("Diagram not found");
         }
-        Diagram diagram = diagramRepository.findById(diagramId)
+        Diagram diagram = diagramFinder.apply(diagramId)
                 .orElseThrow(() -> new DiagramNotFoundException("Diagram not found: " + diagramId));
         check(diagram, caller, permission);
         return diagram;

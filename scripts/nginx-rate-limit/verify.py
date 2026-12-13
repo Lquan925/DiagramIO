@@ -65,7 +65,7 @@ def verify(output):
             private=tag+'-private';edge=tag+'-edge'
             for net in [private,edge]:
                 run('network','create',*(['--internal'] if net==private else []),net);networks.append(net)
-            run('run','-d','--name',backend,'--network',private,'--network-alias','backend1','--network-alias','backend2',
+            run('run','-d','--name',backend,'--network',private,'--network-alias','backend-command','--network-alias','backend-query',
                 '-v',str(temp/'backend.py')+':/fixture/backend.py:ro','python:3.12-alpine','python','/fixture/backend.py');created.append(backend)
             mounts=['-v',str(temp/'nginx.conf')+':/etc/nginx/nginx.conf:ro','-v',str(DEPLOY/'nginx-tls.conf')+':/etc/nginx/gatekeeper-tls/listener.conf:ro',
                     '-v',str(temp/'cert.pem')+':/etc/nginx/tls/fullchain.pem:ro','-v',str(temp/'key.pem')+':/etc/nginx/tls/privkey.pem:ro']

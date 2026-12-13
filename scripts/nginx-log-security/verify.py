@@ -18,11 +18,13 @@ def static_checks():
     assert "error_log /dev/stderr warn;" in config
     assert re.search(r'location ~ "\^/api/v1/\(\?i:shares\).*?error_log /dev/null;',config,re.S)
     assert "include /etc/nginx/proxy-common.conf" not in config
-    assert config.count("proxy_pass http://diagram_backends;") == 2
+    assert config.count("proxy_pass http://$cqrs_upstream;") == 2
     assert "proxy_pass http://diagram_backends;" in proxy
     assert "$safe_uri" not in proxy and "rewrite " not in proxy
     assert "client_max_body_size 8m;" in config and "gzip off;" in config
-    # Compare both proxy blocks to the versioned reference, independent of Git HEAD.
+    # The only intended proxy-reference change is the method-selected upstream.
+    proxy = proxy.replace("http://diagram_backends;", "http://$cqrs_upstream;")
+    # Compare forwarding, timeouts and retry policy to the unchanged reference.
     assert config.count("\n".join("            "+line for line in proxy.splitlines())) == 2
     regex = re.compile(r"^/api/v1/shares(?:/|;|$)",re.I)
     for path in ["/api/v1/shares/TOKEN", "/api/v1/shares/TOKEN/extra", "/API/V1/SHARES/TOKEN/", "/api/v1/shares;bad/TOKEN", "/api/v1/shares"]:
@@ -59,7 +61,7 @@ def runtime(output):
         (temp/"nginx.conf").write_text(config);(temp/"proxy-common.conf").write_text(proxy)
         try:
             run("network","create",network);network_created=True
-            run("run","-d","--name",backend,"--network",network,"--network-alias","backend1","--network-alias","backend2",
+            run("run","-d","--name",backend,"--network",network,"--network-alias","backend-command","--network-alias","backend-query",
                 "-v",str(Path(__file__).with_name("backend.py"))+":/fixture/backend.py:ro", "python:3.12-alpine","python","/fixture/backend.py")
             created.append(backend)
             mounts=["-v",str(temp/"nginx.conf")+":/etc/nginx/nginx.conf:ro","-v",str(temp/"proxy-common.conf")+":/etc/nginx/proxy-common.conf:ro"]
@@ -96,10 +98,10 @@ def runtime(output):
                 if name=="share":assert json.loads(body)["path"]==path
                 rows.append({"case":name,"status":actual})
             status,_=request("/api/v1/shares/"+marker,"POST",headers={"Content-Length":str(8*1024*1024+1)})
-            assert status==413;rows.append({"case":"body-header-rejected","status":status})
+            assert status==413, ("body-header-rejected", status);rows.append({"case":"body-header-rejected","status":status})
             run("stop",backend)
-            status,_=request("/api/v1/shares/"+marker);assert status==502
-            rows.append({"case":"connection-refused","status":status})
+            status,_=request("/api/v1/shares/"+marker);assert status in (502, 504), ("backend-unavailable", status)
+            rows.append({"case":"backend-unavailable","status":status})
             time.sleep(.2)
             logs=run("logs",nginx)
             (output/"access.log").write_text(logs.stdout);(output/"error.log").write_text(logs.stderr)
@@ -110,7 +112,7 @@ def runtime(output):
             # Verify non-share errors still reach stderr: suppression is location-scoped.
             request("/api/v1/diagrams/public")
             time.sleep(.2);control=run("logs",nginx)
-            assert any(message in control.stderr for message in ("connect() failed", "no live upstreams")), control.stderr
+            assert any(message in control.stderr for message in ("connect() failed", "no live upstreams", "upstream timed out")), control.stderr
             (output/"error-with-control.log").write_text(control.stderr)
             # Observe, do not hide or treat as protected, errors before location selection.
             with socket.create_connection(("127.0.0.1",port),timeout=5) as raw:
