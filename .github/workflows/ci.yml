@@ -150,6 +150,7 @@ jobs:
               sys.exit(1)
 
           required_suites = {
+              "com.diagramio.infrastructure.DiagramIndexTableMigrationTest",
               "com.diagramio.infrastructure.DiagramListingMigrationTest",
               "com.diagramio.infrastructure.DiagramPaginationIntegrationTest",
               "com.diagramio.infrastructure.DiagramVersionConcurrencyTest",

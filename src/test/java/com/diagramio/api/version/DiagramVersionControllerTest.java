@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -25,9 +26,14 @@ import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
+import com.diagramio.domain.version.CreateVersionCommand;
 import com.diagramio.domain.version.DiagramVersion;
-import com.diagramio.domain.version.DiagramVersionService;
+import com.diagramio.domain.version.DiagramVersionCommandService;
+import com.diagramio.domain.version.DiagramVersionQueryService;
 import com.diagramio.domain.version.RestoreResult;
+import com.diagramio.domain.version.RestoreVersionCommand;
+import com.diagramio.domain.version.VersionDetailQuery;
+import com.diagramio.domain.version.VersionHistoryQuery;
 import com.diagramio.domain.share.ShareService;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
 import java.time.Instant;
@@ -53,7 +59,10 @@ class DiagramVersionControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private DiagramVersionService versionService;
+    private DiagramVersionCommandService commandService;
+
+    @MockitoBean
+    private DiagramVersionQueryService queryService;
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider; // SecurityConfig cần; mặc định coi mọi token là không hợp lệ
@@ -74,14 +83,14 @@ class DiagramVersionControllerTest {
         mockMvc.perform(post(base)).andExpect(status().isUnauthorized());
         mockMvc.perform(get(base + "/" + versionId)).andExpect(status().isUnauthorized());
         mockMvc.perform(post(base + "/" + versionId + "/restore")).andExpect(status().isUnauthorized());
-        verify(versionService, never()).listVersions(any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+        verifyNoInteractions(commandService, queryService);
     }
 
     // ---------- POST /versions ----------
 
     @Test
     void createReturns201WithLocationAndSnapshot() throws Exception {
-        when(versionService.createVersion(diagramId, "Bản thiết kế ERD Pha 1", null, Caller.user(ownerId)))
+        when(commandService.createVersion(new CreateVersionCommand(diagramId, "Bản thiết kế ERD Pha 1", null, Caller.user(ownerId))))
                 .thenReturn(version(versionId, 3));
 
         mockMvc.perform(post(base).with(user(ownerId.toString()))
@@ -99,7 +108,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void createPassesExpectedVersionAndReturns409WhenStale() throws Exception {
-        when(versionService.createVersion(diagramId, "Bản của An", 6, Caller.user(ownerId)))
+        when(commandService.createVersion(new CreateVersionCommand(diagramId, "Bản của An", 6, Caller.user(ownerId))))
                 .thenThrow(new OptimisticLockConflictException(diagramId, 6, 7));
 
         mockMvc.perform(post(base).with(user(ownerId.toString()))
@@ -110,7 +119,8 @@ class DiagramVersionControllerTest {
 
     @Test
     void createWithoutBodyUsesNullNote() throws Exception {
-        when(versionService.createVersion(eq(diagramId), isNull(), isNull(), any())).thenReturn(version(versionId, 1));
+        when(commandService.createVersion(new CreateVersionCommand(diagramId, null, null, Caller.user(ownerId))))
+                .thenReturn(version(versionId, 1));
 
         mockMvc.perform(post(base).with(user(ownerId.toString())))
                 .andExpect(status().isCreated());
@@ -119,11 +129,12 @@ class DiagramVersionControllerTest {
     @Test
     void createAsEditShareTokenPassesShareCaller() throws Exception {
         Caller editor = Caller.shareToken(diagramId, ShareRole.EDIT);
-        when(versionService.createVersion(diagramId, null, null, editor)).thenReturn(version(versionId, 1));
+        when(commandService.createVersion(new CreateVersionCommand(diagramId, null, null, editor)))
+                .thenReturn(version(versionId, 1));
 
         mockMvc.perform(post(base).with(authentication(new UsernamePasswordAuthenticationToken(editor, null, List.of()))))
                 .andExpect(status().isCreated());
-        verify(versionService).createVersion(diagramId, null, null, editor);
+        verify(commandService).createVersion(new CreateVersionCommand(diagramId, null, null, editor));
     }
 
     @Test
@@ -136,12 +147,12 @@ class DiagramVersionControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.path").value(base));
-        verify(versionService, never()).createVersion(any(), any(), any(), any());
+        verify(commandService, never()).createVersion(any());
     }
 
     @Test
     void createForbiddenIs403() throws Exception {
-        when(versionService.createVersion(any(), any(), any(), any())).thenThrow(new ForbiddenException("no edit"));
+        when(commandService.createVersion(any())).thenThrow(new ForbiddenException("no edit"));
 
         mockMvc.perform(post(base).with(user(ownerId.toString())))
                 .andExpect(status().isForbidden())
@@ -151,7 +162,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void concurrentCreateIs409() throws Exception {
-        when(versionService.createVersion(any(), any(), any(), any())).thenThrow(new ConflictException("retry"));
+        when(commandService.createVersion(any())).thenThrow(new ConflictException("retry"));
 
         mockMvc.perform(post(base).with(user(ownerId.toString())))
                 .andExpect(status().isConflict());
@@ -161,7 +172,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void listReturnsSummariesWithoutData() throws Exception {
-        when(versionService.listVersions(diagramId, Caller.user(ownerId), 0, 10))
+        when(queryService.listVersions(new VersionHistoryQuery(diagramId, Caller.user(ownerId), 0, 10)))
                 .thenReturn(new com.diagramio.domain.version.VersionHistoryPage(List.of(com.diagramio.domain.version.DiagramVersionSummary.from(version(UUID.randomUUID(), 2)), com.diagramio.domain.version.DiagramVersionSummary.from(version(versionId, 1))), 0, 10, 2));
 
         mockMvc.perform(get(base).with(user(ownerId.toString())))
@@ -175,7 +186,8 @@ class DiagramVersionControllerTest {
 
     @Test
     void getReturnsSnapshotDataAsJsonObject() throws Exception {
-        when(versionService.getVersion(diagramId, versionId, Caller.user(ownerId))).thenReturn(version(versionId, 1));
+        when(queryService.getVersion(new VersionDetailQuery(diagramId, versionId, Caller.user(ownerId))))
+                .thenReturn(version(versionId, 1));
 
         mockMvc.perform(get(base + "/" + versionId).with(user(ownerId.toString())))
                 .andExpect(status().isOk())
@@ -185,7 +197,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void getMissingVersionIs404() throws Exception {
-        when(versionService.getVersion(any(), any(), any())).thenThrow(new NotFoundException("Version not found"));
+        when(queryService.getVersion(any())).thenThrow(new NotFoundException("Version not found"));
 
         mockMvc.perform(get(base + "/" + versionId).with(user(ownerId.toString())))
                 .andExpect(status().isNotFound())
@@ -205,7 +217,7 @@ class DiagramVersionControllerTest {
     void restoreReturnsRestoredDiagramAndBackup() throws Exception {
         UUID backupId = UUID.randomUUID();
         Diagram restored = new Diagram(diagramId, "Shop ERD", DiagramType.ERD, DATA, 6, false, ownerId, ownerId, NOW, NOW);
-        when(versionService.restore(diagramId, versionId, 5, Caller.user(ownerId)))
+        when(commandService.restore(new RestoreVersionCommand(diagramId, versionId, 5, Caller.user(ownerId))))
                 .thenReturn(new RestoreResult(restored, version(backupId, 8)));
 
         mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
@@ -219,7 +231,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void restoreForbiddenIs403() throws Exception {
-        when(versionService.restore(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenThrow(new ForbiddenException("no edit"));
+        when(commandService.restore(any())).thenThrow(new ForbiddenException("no edit"));
 
         mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
                 .andExpect(status().isForbidden());
@@ -227,7 +239,7 @@ class DiagramVersionControllerTest {
 
     @Test
     void restoreAfterConcurrentUpdateIs409() throws Exception {
-        when(versionService.restore(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenThrow(new ConflictException("stale"));
+        when(commandService.restore(any())).thenThrow(new ConflictException("stale"));
 
         mockMvc.perform(post(base + "/" + versionId + "/restore").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"expectedVersion\":5}").with(user(ownerId.toString())))
                 .andExpect(status().isConflict());
@@ -240,7 +252,7 @@ class DiagramVersionControllerTest {
         mockMvc.perform(post(base + "/" + versionId + "/restore").with(user(ownerId.toString()))
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
-        org.mockito.Mockito.verifyNoInteractions(versionService);
+        verifyNoInteractions(commandService, queryService);
     }
 
     private DiagramVersion version(UUID id, int number) {
