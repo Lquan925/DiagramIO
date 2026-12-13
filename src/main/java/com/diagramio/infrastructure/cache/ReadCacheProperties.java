@@ -6,9 +6,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "cache")
 public record ReadCacheProperties(Mode mode, long diagramMaxWeightBytes, Duration diagramTtl,
-                                  long shareMaxEntries, Duration shareTtl) {
+                                  long shareMaxEntries, Duration shareTtl,
+                                  String redisChannel, String redisKeyPrefix) {
 
-    public enum Mode { DISABLED, LOCAL }
+    public static final String DEFAULT_REDIS_CHANNEL = "diagramio:cache:invalidation:v1";
+    public static final String DEFAULT_REDIS_KEY_PREFIX = "diagramio:cache:";
+
+    public enum Mode { DISABLED, LOCAL, REDIS }
+
+    public ReadCacheProperties(Mode mode, long diagramMaxWeightBytes, Duration diagramTtl,
+                               long shareMaxEntries, Duration shareTtl) {
+        this(mode, diagramMaxWeightBytes, diagramTtl, shareMaxEntries, shareTtl,
+                DEFAULT_REDIS_CHANNEL, DEFAULT_REDIS_KEY_PREFIX);
+    }
 
     public ReadCacheProperties {
         Objects.requireNonNull(mode, "cache.mode is required");
@@ -17,6 +27,9 @@ public record ReadCacheProperties(Mode mode, long diagramMaxWeightBytes, Duratio
         }
         requirePositiveTtl(diagramTtl);
         requirePositiveTtl(shareTtl);
+        redisChannel = (redisChannel == null || redisChannel.isBlank()) ? DEFAULT_REDIS_CHANNEL : redisChannel.trim();
+        redisKeyPrefix = (redisKeyPrefix == null || redisKeyPrefix.isBlank())
+                ? DEFAULT_REDIS_KEY_PREFIX : redisKeyPrefix.trim();
     }
 
     private static void requirePositiveTtl(Duration ttl) {
