@@ -1,0 +1,7 @@
+# Profile cho cụm Command instance (xử lý POST/PUT/PATCH/DELETE, luôn kết nối PostgreSQL Primary)
+app:
+  cqrs:
+    role: command
+  datasource:
+    replica:
+      enabled: false
