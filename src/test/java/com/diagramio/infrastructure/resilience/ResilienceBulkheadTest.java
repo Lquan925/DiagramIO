@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diagramio.domain.auth.PasswordHasher;
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCommandRepository;
 import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.diagram.DiagramType;
@@ -52,6 +53,9 @@ class ResilienceBulkheadTest {
     private DiagramRepository diagramRepository;
 
     @Autowired
+    private DiagramCommandRepository diagramCommandRepository;
+
+    @Autowired
     private BulkheadRegistry bulkheadRegistry;
 
     @Autowired
@@ -89,6 +93,8 @@ class ResilienceBulkheadTest {
             Diagram diagram = new Diagram(UUID.randomUUID(), "Test", DiagramType.UML, DiagramData.EMPTY,
                     1, false, UUID.randomUUID(), null, Instant.now(), Instant.now());
             assertThatThrownBy(() -> diagramRepository.save(diagram))
+                    .isInstanceOf(BulkheadFullException.class);
+            assertThatThrownBy(() -> diagramCommandRepository.save(diagram))
                     .isInstanceOf(BulkheadFullException.class);
         } finally {
             bulkhead.releasePermission();

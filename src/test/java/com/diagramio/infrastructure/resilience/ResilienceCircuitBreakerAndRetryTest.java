@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -14,14 +16,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.diagramio.domain.diagram.Diagram;
+import com.diagramio.domain.diagram.DiagramCommandRepository;
+import com.diagramio.domain.diagram.DiagramQueryRepository;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.exception.InvalidInputException;
+import com.diagramio.domain.version.DiagramVersionCommandRepository;
+import com.diagramio.domain.version.DiagramVersionQueryRepository;
+import com.diagramio.domain.version.DiagramVersionSummary;
 import com.diagramio.infrastructure.diagram.DiagramEntity;
 import com.diagramio.infrastructure.diagram.DiagramJpaRepository;
 import com.diagramio.infrastructure.security.SampleAccountSecurityManager;
+import com.diagramio.infrastructure.version.DiagramVersionEntity;
+import com.diagramio.infrastructure.version.DiagramVersionJpaRepository;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -57,6 +68,18 @@ class ResilienceCircuitBreakerAndRetryTest {
     private DiagramRepository diagramRepository;
 
     @Autowired
+    private DiagramCommandRepository diagramCommandRepository;
+
+    @Autowired
+    private DiagramQueryRepository diagramQueryRepository;
+
+    @Autowired
+    private DiagramVersionCommandRepository diagramVersionCommandRepository;
+
+    @Autowired
+    private DiagramVersionQueryRepository diagramVersionQueryRepository;
+
+    @Autowired
     private CircuitBreakerRegistry circuitBreakerRegistry;
 
     @Autowired
@@ -64,6 +87,9 @@ class ResilienceCircuitBreakerAndRetryTest {
 
     @MockitoBean
     private DiagramJpaRepository diagramJpaRepository;
+
+    @MockitoBean
+    private DiagramVersionJpaRepository diagramVersionJpaRepository;
 
     @MockitoBean
     private Flyway flyway;
@@ -74,6 +100,7 @@ class ResilienceCircuitBreakerAndRetryTest {
     @BeforeEach
     void resetCircuitBreakers() {
         circuitBreakerRegistry.circuitBreaker("readReplica").reset();
+        circuitBreakerRegistry.circuitBreaker("redisCache").reset();
         circuitBreakerRegistry.circuitBreaker("minioStorage").reset();
     }
 
@@ -146,6 +173,55 @@ class ResilienceCircuitBreakerAndRetryTest {
         assertThat(result).isPresent();
         assertThat(result.get().getTitle()).isEqualTo("Recovered Diagram");
         verify(diagramJpaRepository, times(3)).findById(id);
+
+        when(diagramJpaRepository.findById(id))
+                .thenThrow(new DataAccessResourceFailureException("Transient drop"))
+                .thenReturn(Optional.of(entity));
+        assertThat(diagramCommandRepository.findById(id)).isPresent();
+        assertThat(diagramQueryRepository.findById(id)).isPresent();
+    }
+
+    @Test
+    void versionQueryAdapterRetriesOutsideTransactionDespiteReadOnlyTransactional() {
+        UUID diagramId = UUID.randomUUID();
+        DiagramVersionSummary summary = new DiagramVersionSummary(
+                UUID.randomUUID(), 2, "Snapshot 2", UUID.randomUUID(), Instant.now());
+
+        when(diagramVersionJpaRepository.countByDiagramId(diagramId))
+                .thenThrow(new DataAccessResourceFailureException("Replica timeout 1"))
+                .thenThrow(new DataAccessResourceFailureException("Replica timeout 2"))
+                .thenReturn(2L);
+        when(diagramVersionJpaRepository.findByDiagramIdOrderByVersionNumberDesc(any(), any()))
+                .thenThrow(new DataAccessResourceFailureException("Replica list timeout"))
+                .thenReturn(List.of(summary));
+
+        assertThat(diagramVersionQueryRepository.countByDiagramId(diagramId)).isEqualTo(2L);
+        assertThat(diagramVersionQueryRepository.findByDiagramId(diagramId, 0, 10)).containsExactly(summary);
+        verify(diagramVersionJpaRepository, times(3)).countByDiagramId(diagramId);
+        verify(diagramVersionJpaRepository, times(2)).findByDiagramIdOrderByVersionNumberDesc(any(), any());
+    }
+
+    @Test
+    void versionCommandAdapterRetriesOnlyOutsideActiveTransaction() {
+        UUID versionId = UUID.randomUUID();
+        UUID diagramId = UUID.randomUUID();
+        when(diagramVersionJpaRepository.findByIdAndDiagramId(versionId, diagramId))
+                .thenThrow(new DataAccessResourceFailureException("Aborted tx"));
+
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> diagramVersionCommandRepository.findByIdAndDiagramId(versionId, diagramId))
+                    .isInstanceOf(DataAccessResourceFailureException.class);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+        verify(diagramVersionJpaRepository, times(1)).findByIdAndDiagramId(versionId, diagramId);
+
+        doThrow(new DataAccessResourceFailureException("Transient drop"))
+                .doReturn(Optional.<DiagramVersionEntity>empty())
+                .when(diagramVersionJpaRepository).findByIdAndDiagramId(versionId, diagramId);
+        assertThat(diagramVersionCommandRepository.findByIdAndDiagramId(versionId, diagramId)).isEmpty();
+        verify(diagramVersionJpaRepository, times(3)).findByIdAndDiagramId(versionId, diagramId);
     }
 
     @Test
