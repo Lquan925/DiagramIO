@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 @TestConfiguration
-class MockPostgresTestConfig {
+public class MockPostgresTestConfig {
 
     @Bean
     @Primary
