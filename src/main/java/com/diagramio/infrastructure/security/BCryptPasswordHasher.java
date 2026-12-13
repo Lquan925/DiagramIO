@@ -5,7 +5,7 @@ import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Component;
 
-/** Cài đặt PasswordHasher bằng BCrypt (strength mặc định 10, khớp hash tài khoản mẫu ở V2). */
+/** Cài đặt PasswordHasher bằng BCrypt với strength mặc định 10, khớp hash tài khoản mẫu ở V2. */
 @Component
 public class BCryptPasswordHasher implements PasswordHasher {
 

@@ -10,7 +10,7 @@ scrape_configs:
       credentials_file: /tmp/monitoring_token
     static_configs:
       - targets:
-          - backend1:8080
-          - backend2:8080
+          - backend-command:8080
+          - backend-query:8080
         labels:
           service: diagramio

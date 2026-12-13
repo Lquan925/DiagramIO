@@ -30,21 +30,21 @@ SPOOF_FLOOD_IPS=false USERS=30 RUN_TIME=60s \
   ./scripts/performance/resilience/run-chaos-experiment.sh flood
 ```
 
-Để ép tải đi thẳng vào khoang `BCryptPasswordHasher` và kiểm chứng cô lập Bulkhead trả `503` nhanh trong khi luồng đọc vẫn trả `200`, chạy Locust trực tiếp trong mạng `diagramio-multi_private` trỏ tới `http://backend1:8080`, hoặc tạm nâng `RATE_LIMIT_AUTH_MAX_REQUESTS=10000` khi chạy qua Nginx:
+Để ép tải đi thẳng vào khoang `BCryptPasswordHasher` và kiểm chứng cô lập Bulkhead trả `503` nhanh trong khi luồng đọc vẫn trả `200`, chạy Locust trực tiếp trong mạng `diagramio-multi_private` trỏ tới `http://backend-command:8080`, hoặc tạm nâng `RATE_LIMIT_AUTH_MAX_REQUESTS=10000` khi chạy qua Nginx:
 
 ```bash
 docker run --rm --network diagramio-multi_private \
   -v "$(pwd)/scripts/performance/resilience:/mnt" \
   -e SPOOF_FLOOD_IPS=true -e FLOOD_WEIGHT=5 -e READ_WEIGHT=5 \
   locustio/locust -f /mnt/locustfile.py --headless \
-  --host http://backend1:8080 -u 40 -r 10 -t 90s --only-summary
+  --host http://backend-command:8080 -u 40 -r 10 -t 90s --only-summary
 ```
 
 Khi chạy có thể truyền thêm `BENCH_TOKEN=<jwt>` và `DIAGRAM_ID=<uuid>` để đo `GET /api/v1/diagrams/{id}`, hoặc đặt `INCLUDE_HEALTH=true` để kiểm tra cache `/api/v1/health`.
 
 ## 3. Kịch bản B: Chaos Test khi dừng Read Replica hoặc MinIO
 
-Chạy sau khi ghép Read Replica hoặc MinIO ở Mốc 3:
+Chạy để kiểm thử Read Replica, Redis hoặc MinIO:
 
 ```bash
 CHAOS_SERVICE=postgres-replica CHAOS_WARMUP_SECONDS=20 CHAOS_DOWN_SECONDS=25 RUN_TIME=90s \

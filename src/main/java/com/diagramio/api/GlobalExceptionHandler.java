@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-/** Đổi ngoại lệ nghiệp vụ (và lỗi validate) thành mã HTTP + JSON lỗi thống nhất. */
+/** Đổi ngoại lệ nghiệp vụ và lỗi validate thành mã HTTP + JSON lỗi thống nhất. */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -77,8 +77,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Lỗi do client mà Spring MVC tự phát hiện (sai method, sai Content-Type, thiếu tham số/header,
-     * đường dẫn không tồn tại): giữ mã 4xx Spring đã chọn thay vì rơi xuống 500.
+     * Lỗi do client mà Spring MVC tự phát hiện như sai method, sai Content-Type, thiếu tham số hay header,
+     * hoặc đường dẫn không tồn tại: giữ mã 4xx Spring đã chọn thay vì rơi xuống 500.
      */
     @ExceptionHandler({HttpRequestMethodNotSupportedException.class, HttpMediaTypeNotSupportedException.class,
             MissingServletRequestParameterException.class, MissingRequestHeaderException.class,
@@ -91,7 +91,7 @@ public class GlobalExceptionHandler {
                 .body(body(status, springError.getBody().getDetail(), request));
     }
 
-    /** Ràng buộc CSDL (UNIQUE, FK...) bị vi phạm do hai request tranh nhau: 409, không lộ câu SQL. */
+    /** Ràng buộc CSDL như UNIQUE hoặc FK bị vi phạm do hai request tranh nhau: trả 409, không lộ câu SQL. */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
                                                              HttpServletRequest request) {
