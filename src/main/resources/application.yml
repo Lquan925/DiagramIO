@@ -35,6 +35,20 @@ jwt:
 sharing:
   default-link-ttl: ${SHARING_DEFAULT_LINK_TTL:7d}
 
+storage:
+  minio:
+    enabled: ${STORAGE_MINIO_ENABLED:false}
+    endpoint: ${STORAGE_MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${STORAGE_MINIO_PUBLIC_ENDPOINT:}
+    region: ${STORAGE_MINIO_REGION:us-east-1}
+    access-key: ${STORAGE_MINIO_ACCESS_KEY:minioadmin}
+    secret-key: ${STORAGE_MINIO_SECRET_KEY:minioadmin}
+    bucket: ${STORAGE_MINIO_BUCKET:diagramio-exports}
+    presign-ttl: ${STORAGE_MINIO_PRESIGN_TTL:60s}
+    connect-timeout: ${STORAGE_MINIO_CONNECT_TIMEOUT:2s}
+    read-timeout: ${STORAGE_MINIO_READ_TIMEOUT:5s}
+    write-timeout: ${STORAGE_MINIO_WRITE_TIMEOUT:10s}
+
 cache:
   mode: ${CACHE_MODE:disabled}
   diagram-max-weight-bytes: ${CACHE_DIAGRAM_MAX_WEIGHT_BYTES:67108864}

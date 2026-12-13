@@ -1,0 +1,67 @@
+package com.diagramio.config;
+
+import com.diagramio.domain.access.DiagramAccess;
+import com.diagramio.domain.export.DiagramDownloadService;
+import com.diagramio.domain.export.DiagramObjectStorage;
+import com.diagramio.domain.export.ExportJobRepository;
+import com.diagramio.domain.export.ExportQueryService;
+import com.diagramio.domain.export.ExportRenderer;
+import com.diagramio.infrastructure.export.DiagramExportRendererAdapter;
+import com.diagramio.infrastructure.export.DisabledExportStorageAdapter;
+import com.diagramio.infrastructure.export.InMemoryExportJobRepository;
+import com.diagramio.infrastructure.export.MinioExportStorageAdapter;
+import com.diagramio.infrastructure.export.MinioStorageProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Lắp ghép tầng ACL lưu trữ object, bộ render xuất sơ đồ và dịch vụ Valet Key. */
+@Configuration
+@EnableConfigurationProperties(MinioStorageProperties.class)
+public class ExportConfig {
+
+    @Bean
+    public ExportRenderer exportRenderer(ObjectMapper objectMapper) {
+        return new DiagramExportRendererAdapter(objectMapper);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "storage.minio.enabled", havingValue = "true")
+    public MinioExportStorageAdapter minioExportStorageAdapter(MinioStorageProperties properties, Clock clock) {
+        return new MinioExportStorageAdapter(properties, clock);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "storage.minio.enabled", havingValue = "false", matchIfMissing = true)
+    public DisabledExportStorageAdapter disabledExportStorageAdapter() {
+        return new DisabledExportStorageAdapter();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ExportJobRepository.class)
+    public ExportJobRepository exportJobRepository() {
+        return new InMemoryExportJobRepository();
+    }
+
+    @Bean
+    public DiagramDownloadService diagramDownloadService(DiagramAccess diagramAccess,
+                                                         ExportRenderer exportRenderer,
+                                                         DiagramObjectStorage objectStorage,
+                                                         Clock clock,
+                                                         MinioStorageProperties properties) {
+        return new DiagramDownloadService(diagramAccess, exportRenderer, objectStorage, clock, properties.presignTtl());
+    }
+
+    @Bean
+    public ExportQueryService exportQueryService(ExportJobRepository exportJobRepository,
+                                                 DiagramAccess diagramAccess,
+                                                 DiagramObjectStorage objectStorage,
+                                                 Clock clock,
+                                                 MinioStorageProperties properties) {
+        return new ExportQueryService(exportJobRepository, diagramAccess, objectStorage, clock, properties.presignTtl());
+    }
+}
