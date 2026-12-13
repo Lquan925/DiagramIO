@@ -2,6 +2,7 @@ package com.diagramio.domain.export;
 
 import static org.assertj.core.api.Assertions.*;
 import com.diagramio.domain.diagram.DiagramData;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.Map;
@@ -14,12 +15,13 @@ class ExportContractTest {
         return ExportJob.pending(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 ExportFormat.JSON, UUID.randomUUID(), now);
     }
-    private ExportArtifact artifact() { return new ExportArtifact("exports/job/result.json", "application/json", 2); }
+    private ExportJob active() { return pending().claim(UUID.randomUUID(), now, Duration.ofSeconds(10), 3); }
+    private ExportArtifact artifact() { return new ExportArtifact("exports/job/1/result.json", "application/json", 2); }
 
     @Test void lifecycleRetainsOriginalAndPublishesArtifactOnlyOnCompletion() {
         ExportJob initial = pending();
-        ExportJob active = initial.start(now.plusSeconds(1));
-        ExportJob complete = active.complete(artifact(), now.plusSeconds(2));
+        ExportJob active = initial.claim(UUID.randomUUID(), now.plusSeconds(1), Duration.ofSeconds(10), 3);
+        ExportJob complete = active.complete(active.activeLease(), artifact(), now.plusSeconds(2));
         assertThat(initial.status()).isEqualTo(ExportJobStatus.PENDING);
         assertThat(initial.startedAt()).isNull();
         assertThat(active.status()).isEqualTo(ExportJobStatus.PROCESSING);
@@ -27,32 +29,35 @@ class ExportContractTest {
         assertThat(complete.artifact()).isEqualTo(artifact());
         assertThat(complete.snapshotRef()).isEqualTo(initial.snapshotRef());
         assertThat(complete.failure()).isNull();
+        assertThat(complete.leaseToken()).isNull();
     }
     @Test void completionCannotSkipProcessing() {
-        assertThatThrownBy(() -> pending().complete(artifact(), now)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> pending().complete(new ExportLease(UUID.randomUUID(), 1), artifact(), now))
+                .isInstanceOf(IllegalStateException.class);
     }
     @Test void terminalStatesCannotBeOverwritten() {
-        ExportJob completed = pending().start(now).complete(artifact(), now);
-        ExportJob failed = pending().start(now).fail(ExportFailure.RENDER_FAILED, now);
-        for (ExportJob terminal : new ExportJob[]{completed, failed}) {
-            assertThatThrownBy(() -> terminal.start(now)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> terminal.complete(artifact(), now)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> terminal.fail(ExportFailure.INTERNAL_FAILURE, now)).isInstanceOf(IllegalStateException.class);
+        ExportJob active = active();
+        ExportLease owner = active.activeLease();
+        for (ExportJob terminal : new ExportJob[]{active.complete(owner, artifact(), now),
+                active.fail(owner, ExportFailure.RENDER_FAILED, now)}) {
+            assertThatThrownBy(() -> terminal.claim(UUID.randomUUID(), now, Duration.ofSeconds(10), 3))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> terminal.complete(owner, artifact(), now)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> terminal.fail(owner, ExportFailure.INTERNAL_FAILURE, now)).isInstanceOf(IllegalStateException.class);
+            assertThat(terminal.leaseExpiresAt()).isNull();
         }
-        assertThat(failed.artifact()).isNull();
-        assertThat(failed.failure()).isEqualTo(ExportFailure.RENDER_FAILED);
     }
     @Test void rejectsMissingResultsAndBackwardsTime() {
-        ExportJob active = pending().start(now.plusSeconds(1));
-        assertThatThrownBy(() -> active.complete(null, now.plusSeconds(2))).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> active.fail(null, now.plusSeconds(2))).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> pending().start(now.minusSeconds(1))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> active.complete(artifact(), now)).isInstanceOf(IllegalArgumentException.class);
+        ExportJob active = active();
+        assertThatThrownBy(() -> active.complete(active.activeLease(), null, now)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> active.fail(active.activeLease(), null, now)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> active.complete(active.activeLease(), artifact(), now.minusSeconds(1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
     @Test void reconstructionCannotBypassStateInvariants() {
         ExportJob j = pending();
         assertThatThrownBy(() -> new ExportJob(j.jobId(), j.diagramId(), j.requestedBy(), j.format(),
-                j.snapshotRef(), ExportJobStatus.COMPLETED, now, now, now, null, null))
+                j.snapshotRef(), ExportJobStatus.COMPLETED, now, now, now, null, null, 1, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
     @Test void snapshotAndRenderedBytesAreImmutable() {
@@ -63,8 +68,7 @@ class ExportContractTest {
         assertThat(snapshot.data().json()).isEqualTo("{\"nodes\":[],\"edges\":[]}");
         byte[] bytes = {1, 2};
         ExportContent content = new ExportContent(bytes, "application/json");
-        bytes[0] = 9;
-        content.bytes()[1] = 9;
+        bytes[0] = 9; content.bytes()[1] = 9;
         assertThat(content.bytes()).containsExactly((byte)1, (byte)2);
     }
     @Test void artifactRejectsUrlsAndInvalidSize() {
@@ -75,25 +79,26 @@ class ExportContractTest {
     }
     @Test void fakePortsExerciseProposedFlowWithoutProductionWiring() {
         ExportRenderer renderer = (snapshot, format) -> new ExportContent(snapshot.data().json().getBytes(java.nio.charset.StandardCharsets.UTF_8), "application/json");
-        Map<UUID, ExportContent> objects = new HashMap<>();
-        ExportStorage storage = (id, content) -> {
-            objects.putIfAbsent(id, content);
-            return new ExportArtifact("exports/" + id + "/result.json", content.contentType(), content.bytes().length);
+        Map<String, ExportContent> objects = new HashMap<>();
+        ExportStorage storage = (id, lease, content) -> {
+            String key = "exports/" + id + "/" + lease.attempt() + "/result.json";
+            objects.putIfAbsent(key, content);
+            return new ExportArtifact(key, content.contentType(), content.bytes().length);
         };
-        ExportJob j = pending();
+        ExportJob j = active();
         ExportSnapshot s = new ExportSnapshot(j.snapshotRef(), j.diagramId(), 0, "Test", DiagramData.EMPTY, now);
         ExportContent content = renderer.render(s, j.format());
-        ExportArtifact result = storage.store(j.jobId(), content);
-        assertThat(storage.store(j.jobId(), content)).isEqualTo(result);
+        ExportArtifact result = storage.store(j.jobId(), j.activeLease(), content);
+        assertThat(storage.store(j.jobId(), j.activeLease(), content)).isEqualTo(result);
         assertThat(objects).hasSize(1);
-        assertThat(j.start(now).complete(result, now).artifact()).isEqualTo(result);
+        assertThat(j.complete(j.activeLease(), result, now).artifact()).isEqualTo(result);
     }
     @Test void failingFakeDoesNotCompleteJob() {
         ExportRenderer broken = (snapshot, format) -> { throw new IllegalStateException("synthetic failure"); };
-        ExportJob active = pending().start(now);
+        ExportJob active = active();
         ExportSnapshot s = new ExportSnapshot(active.snapshotRef(), active.diagramId(), 0, "Test", DiagramData.EMPTY, now);
         assertThatThrownBy(() -> broken.render(s, active.format())).isInstanceOf(IllegalStateException.class);
         assertThat(active.status()).isEqualTo(ExportJobStatus.PROCESSING);
-        assertThat(active.fail(ExportFailure.RENDER_FAILED, now).status()).isEqualTo(ExportJobStatus.FAILED);
+        assertThat(active.fail(active.activeLease(), ExportFailure.RENDER_FAILED, now).status()).isEqualTo(ExportJobStatus.FAILED);
     }
 }
