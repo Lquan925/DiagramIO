@@ -238,7 +238,7 @@ class ReadCacheAdaptersTest {
 
         DiagramVersionService versionService = new DiagramVersionService(
                 diagrams, versionRepo, txRunner, Clock.fixed(NOW, ZoneOffset.UTC));
-        RestoreResult result = versionService.restore(DIAGRAM_ID, versionId, Caller.user(OWNER_ID));
+        RestoreResult result = versionService.restore(DIAGRAM_ID, versionId, dbInsideTx.getVersion(), Caller.user(OWNER_ID));
 
         assertThat(result.diagram().getData()).isEqualTo(DiagramData.EMPTY);
         assertThat(cacheRemainedWarmBeforeCommit).isTrue();

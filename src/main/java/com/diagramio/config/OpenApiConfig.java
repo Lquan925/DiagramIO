@@ -31,6 +31,18 @@ public class OpenApiConfig {
     }
 
     @Bean
+    public org.springdoc.core.customizers.OpenApiCustomizer httpBodyLimitResponses() {
+        return api -> api.getPaths().values().forEach(path -> path.readOperations().stream()
+                .filter(operation -> operation.getRequestBody() != null)
+                .forEach(operation -> operation.getResponses().addApiResponse("413",
+                        new io.swagger.v3.oas.models.responses.ApiResponse()
+                                .description("Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác với data 2 MiB trả 400")
+                                .content(new io.swagger.v3.oas.models.media.Content().addMediaType("application/json",
+                                        new io.swagger.v3.oas.models.media.MediaType().schema(
+                                                new io.swagger.v3.oas.models.media.Schema<>().$ref("#/components/schemas/ErrorResponse")))))));
+    }
+
+    @Bean
     public OpenAPI openApi() {
         return new OpenAPI()
                 .info(new Info()

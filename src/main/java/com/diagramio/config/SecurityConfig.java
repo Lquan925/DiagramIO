@@ -1,6 +1,8 @@
 package com.diagramio.config;
 
 import com.diagramio.api.dto.ErrorResponse;
+import com.diagramio.api.http.HttpBodyLimitFilter;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import com.diagramio.api.security.InMemoryRateLimiter;
 import com.diagramio.api.security.MonitoringSecurityFilter;
 import com.diagramio.api.security.RateLimitFilter;
@@ -43,6 +45,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  * Endpoint xác thực được bảo vệ bởi RateLimitFilter (trả 429 khi vượt ngưỡng).
  */
 @Configuration
+@EnableConfigurationProperties(HttpBodyProperties.class)
 public class SecurityConfig {
 
     private static final String[] PUBLIC_ENDPOINTS = {
@@ -116,6 +119,7 @@ public class SecurityConfig {
                                                    ShareService shareService,
                                                    RateLimiter rateLimiter,
                                                    ObjectMapper objectMapper,
+                                                   HttpBodyProperties bodyProperties,
                                                    CorsConfigurationSource corsConfigurationSource,
                                                    @Value("${monitoring.secret-token:monitoring-secret-token-32chars-ok}") String monitoringSecretToken,
                                                    @Value("${monitoring.allow-local:true}") boolean monitoringAllowLocal)
@@ -130,6 +134,8 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/diagrams/*").permitAll()
                         .anyRequest().authenticated())
+                .addFilterBefore(new HttpBodyLimitFilter(bodyProperties.maxRequestBodySize().toBytes(), objectMapper),
+                        UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new MonitoringSecurityFilter(monitoringSecretToken, monitoringAllowLocal, objectMapper),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new RateLimitFilter(rateLimiter, objectMapper),

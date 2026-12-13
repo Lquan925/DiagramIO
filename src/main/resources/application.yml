@@ -124,3 +124,8 @@ monitoring:
   # Cho phép IP local / loopback truy cập mà không cần token
   allow-local: true
 
+
+app:
+  http:
+    # Total HTTP body, separate from DiagramData 2 MiB. Spring MB = 1024*1024 bytes.
+    max-request-body-size: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:8MB}
