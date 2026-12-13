@@ -514,6 +514,71 @@ paths:
       summary: Cập nhật sơ đồ
       tags:
       - Diagrams
+  /api/v1/diagrams/{id}/download-url:
+    get:
+      description: Kiểm tra quyền xem qua DiagramAccess (sơ đồ công khai, owner hoặc X-Share-Token còn hạn) rồi cấp Valet Key GET ngắn hạn để client tải trực tiếp từ object storage.
+      operationId: getDownloadUrl
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Định dạng tải về
+        in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          enum:
+          - json
+          - svg
+          - png
+          default: json
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/DownloadUrlResponse"
+          description: Cấp URL tải trực tiếp thành công
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Định dạng export không hợp lệ
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Sơ đồ riêng tư và người gọi chưa xác thực
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không có quyền xem sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy sơ đồ
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Object storage tạm thời không khả dụng
+      security:
+      - bearerAuth: []
+      - shareToken: []
+      summary: Cấp Pre-signed URL tải trực tiếp sơ đồ
+      tags:
+      - Exports
   /api/v1/diagrams/{id}/shares:
     get:
       description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập. Hỗ trợ lọc status
@@ -999,6 +1064,54 @@ paths:
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
+  /api/v1/exports/{jobId}:
+    get:
+      description: Kiểm tra quyền xem sơ đồ hiện tại qua DiagramAccess; nếu job đã COMPLETED thì cấp Pre-signed URL GET ngắn hạn.
+      operationId: getExportJob
+      parameters:
+      - in: path
+        name: jobId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ExportJobResponse"
+          description: Trạng thái export job và URL tải nếu đã hoàn tất
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Sơ đồ riêng tư và người gọi chưa xác thực
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không có quyền xem sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy export job hoặc sơ đồ
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Object storage tạm thời không khả dụng
+      security:
+      - bearerAuth: []
+      - shareToken: []
+      summary: Tra kết quả export job kèm Pre-signed URL
+      tags:
+      - Exports
   /api/v1/health:
     get:
       operationId: health
@@ -1316,6 +1429,69 @@ components:
         timestamp:
           type: string
           format: date-time
+    DownloadUrlResponse:
+      type: object
+      description: Valet Key tải trực tiếp sơ đồ từ object storage
+      properties:
+        contentType:
+          type: string
+        diagramId:
+          type: string
+          format: uuid
+        downloadUrl:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        expiresInSeconds:
+          type: integer
+          format: int64
+        format:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          format: int32
+    ExportJobResponse:
+      type: object
+      description: Trạng thái export job và Valet Key tải kết quả khi job đã hoàn tất
+      properties:
+        contentType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        diagramId:
+          type: string
+          format: uuid
+        downloadUrl:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        expiresInSeconds:
+          type: integer
+          format: int64
+        failureCode:
+          type: string
+        finishedAt:
+          type: string
+          format: date-time
+        format:
+          type: string
+        jobId:
+          type: string
+          format: uuid
+        sizeBytes:
+          type: integer
+          format: int64
+        startedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
     LoginRequest:
       type: object
       properties:

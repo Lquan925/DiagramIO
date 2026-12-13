@@ -7,6 +7,7 @@ import com.diagramio.domain.exception.DomainException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.exception.ServiceUnavailableException;
 import com.diagramio.domain.exception.UnauthorizedException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
@@ -120,6 +121,9 @@ public class GlobalExceptionHandler {
         }
         if (ex instanceof InvalidInputException) {
             return HttpStatus.BAD_REQUEST;
+        }
+        if (ex instanceof ServiceUnavailableException) {
+            return HttpStatus.SERVICE_UNAVAILABLE;
         }
         return HttpStatus.INTERNAL_SERVER_ERROR;
     }
