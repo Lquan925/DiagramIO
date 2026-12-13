@@ -156,3 +156,17 @@ app:
   http:
     # Total HTTP body, separate from DiagramData 2 MiB. Spring MB = 1024*1024 bytes.
     max-request-body-size: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:8MB}
+  cqrs:
+    # Vai trò CQRS của instance: all (mặc định), command (luôn dùng Primary), query (bật định tuyến Read Replica)
+    role: ${APP_CQRS_ROLE:all}
+  datasource:
+    force-primary-path-prefixes:
+      - /api/v1/exports
+    replica:
+      enabled: ${APP_DATASOURCE_REPLICA_ENABLED:false}
+      url: ${SPRING_DATASOURCE_REPLICA_URL:}
+      username: ${SPRING_DATASOURCE_REPLICA_USERNAME:}
+      password: ${SPRING_DATASOURCE_REPLICA_PASSWORD:}
+      maximum-pool-size: ${SPRING_DATASOURCE_REPLICA_HIKARI_MAXIMUM_POOL_SIZE:5}
+      minimum-idle: ${SPRING_DATASOURCE_REPLICA_HIKARI_MINIMUM_IDLE:1}
+      connection-timeout-ms: ${SPRING_DATASOURCE_REPLICA_CONNECTION_TIMEOUT_MS:3000}

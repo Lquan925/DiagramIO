@@ -8,8 +8,13 @@ import com.diagramio.api.version.dto.DiagramVersionSummaryResponse;
 import com.diagramio.api.version.dto.RestoreVersionResponse;
 import com.diagramio.api.version.dto.RestoreVersionRequest;
 import com.diagramio.domain.access.Caller;
+import com.diagramio.domain.version.CreateVersionCommand;
 import com.diagramio.domain.version.DiagramVersion;
-import com.diagramio.domain.version.DiagramVersionService;
+import com.diagramio.domain.version.DiagramVersionCommandService;
+import com.diagramio.domain.version.DiagramVersionQueryService;
+import com.diagramio.domain.version.RestoreVersionCommand;
+import com.diagramio.domain.version.VersionDetailQuery;
+import com.diagramio.domain.version.VersionHistoryQuery;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -40,10 +45,13 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
 public class DiagramVersionController {
 
-    private final DiagramVersionService versionService;
+    private final DiagramVersionCommandService commandService;
+    private final DiagramVersionQueryService queryService;
 
-    public DiagramVersionController(DiagramVersionService versionService) {
-        this.versionService = versionService;
+    public DiagramVersionController(DiagramVersionCommandService commandService,
+                                    DiagramVersionQueryService queryService) {
+        this.commandService = commandService;
+        this.queryService = queryService;
     }
 
     @GetMapping
@@ -60,7 +68,7 @@ public class DiagramVersionController {
             @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Số mục mỗi trang", schema = @Schema(minimum = "1", maximum = "100", defaultValue = "10"))
             @RequestParam(defaultValue = "10") int size) {
-        var result = versionService.listVersions(diagramId, caller, page, size);
+        var result = queryService.listVersions(new VersionHistoryQuery(diagramId, caller, page, size));
         int totalPages = (int) (result.totalElements() / size + (result.totalElements() % size == 0 ? 0 : 1));
         return new PageResponse<>(result.content().stream()
                 .map(DiagramVersionSummaryResponse::from).toList(), page, size, result.totalElements(), totalPages);
@@ -80,8 +88,8 @@ public class DiagramVersionController {
                                                          Caller caller) {
         String note = request == null ? null : request.note();
         Integer expectedVersion = request == null ? null : request.version();
-        DiagramVersion version = versionService.createVersion(diagramId, note, expectedVersion,
-                caller);
+        DiagramVersion version = commandService.createVersion(
+                new CreateVersionCommand(diagramId, note, expectedVersion, caller));
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{versionId}")
                 .buildAndExpand(version.id())
@@ -96,7 +104,7 @@ public class DiagramVersionController {
     public DiagramVersionResponse get(@PathVariable("id") UUID diagramId, @PathVariable("version_id") UUID versionId,
                                       Caller caller) {
         return DiagramVersionResponse.from(
-                versionService.getVersion(diagramId, versionId, caller));
+                queryService.getVersion(new VersionDetailQuery(diagramId, versionId, caller)));
     }
 
     @PostMapping("/{version_id}/restore")
@@ -111,6 +119,7 @@ public class DiagramVersionController {
     public RestoreVersionResponse restore(@PathVariable("id") UUID diagramId, @PathVariable("version_id") UUID versionId,
                                           @Valid @RequestBody RestoreVersionRequest request, Caller caller) {
         return RestoreVersionResponse.from(
-                versionService.restore(diagramId, versionId, request.expectedVersion(), caller));
+                commandService.restore(
+                        new RestoreVersionCommand(diagramId, versionId, request.expectedVersion(), caller)));
     }
 }
