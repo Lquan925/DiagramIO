@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
@@ -27,11 +28,22 @@ public class DiagramVersionRepositoryAdapter implements DiagramVersionRepository
                 new DiagramVersionQueryRepositoryAdapter(jpaRepository));
     }
 
-    @Autowired
     public DiagramVersionRepositoryAdapter(DiagramVersionCommandRepositoryAdapter commandAdapter,
                                            DiagramVersionQueryRepositoryAdapter queryAdapter) {
         this.commandAdapter = Objects.requireNonNull(commandAdapter, "commandAdapter must not be null");
         this.queryAdapter = Objects.requireNonNull(queryAdapter, "queryAdapter must not be null");
+    }
+
+    @Autowired
+    public DiagramVersionRepositoryAdapter(
+            ObjectProvider<DiagramVersionCommandRepositoryAdapter> commandAdapterProvider,
+            ObjectProvider<DiagramVersionQueryRepositoryAdapter> queryAdapterProvider,
+            DiagramVersionJpaRepository jpaRepository,
+            EntityManager entityManager) {
+        this(commandAdapterProvider.getIfAvailable(
+                        () -> new DiagramVersionCommandRepositoryAdapter(jpaRepository, entityManager)),
+                queryAdapterProvider.getIfAvailable(
+                        () -> new DiagramVersionQueryRepositoryAdapter(jpaRepository)));
     }
 
     @Override

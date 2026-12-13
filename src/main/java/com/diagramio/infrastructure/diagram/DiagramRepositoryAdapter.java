@@ -11,6 +11,7 @@ import jakarta.persistence.EntityManager;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
@@ -30,11 +31,23 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                 new DiagramQueryRepositoryAdapter(repository, mapper, entityManager, cache));
     }
 
-    @Autowired
     public DiagramRepositoryAdapter(DiagramCommandRepositoryAdapter commandAdapter,
                                     DiagramQueryRepositoryAdapter queryAdapter) {
         this.commandAdapter = Objects.requireNonNull(commandAdapter, "commandAdapter must not be null");
         this.queryAdapter = Objects.requireNonNull(queryAdapter, "queryAdapter must not be null");
+    }
+
+    @Autowired
+    public DiagramRepositoryAdapter(ObjectProvider<DiagramCommandRepositoryAdapter> commandAdapterProvider,
+                                    ObjectProvider<DiagramQueryRepositoryAdapter> queryAdapterProvider,
+                                    DiagramJpaRepository repository,
+                                    DiagramMapper mapper,
+                                    EntityManager entityManager,
+                                    ReadCache cache) {
+        this(commandAdapterProvider.getIfAvailable(
+                        () -> new DiagramCommandRepositoryAdapter(repository, mapper, cache)),
+                queryAdapterProvider.getIfAvailable(
+                        () -> new DiagramQueryRepositoryAdapter(repository, mapper, entityManager, cache)));
     }
 
     @Override
