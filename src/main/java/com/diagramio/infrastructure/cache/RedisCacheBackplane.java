@@ -6,6 +6,9 @@ import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.share.DiagramShare;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.core.functions.CheckedRunnable;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -15,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.RedisCallback;
@@ -35,6 +39,7 @@ public final class RedisCacheBackplane implements CacheBackplane {
     private final String keyPrefix;
     private final Duration shareSetTtl;
     private final String instanceId;
+    private final CircuitBreaker circuitBreaker;
     private final AtomicLong l2Hits = new AtomicLong();
     private final AtomicLong l2Misses = new AtomicLong();
     private final AtomicLong invalidationsPublished = new AtomicLong();
@@ -43,19 +48,35 @@ public final class RedisCacheBackplane implements CacheBackplane {
     private volatile InvalidationListener listener;
 
     public RedisCacheBackplane(StringRedisTemplate redis, ObjectMapper objectMapper, ReadCacheProperties properties) {
-        this(redis, objectMapper, properties, UUID.randomUUID().toString());
+        this(redis, objectMapper, properties, UUID.randomUUID().toString(), null);
+    }
+
+    public RedisCacheBackplane(StringRedisTemplate redis,
+                               ObjectMapper objectMapper,
+                               ReadCacheProperties properties,
+                               CircuitBreaker circuitBreaker) {
+        this(redis, objectMapper, properties, UUID.randomUUID().toString(), circuitBreaker);
     }
 
     RedisCacheBackplane(StringRedisTemplate redis,
                         ObjectMapper objectMapper,
                         ReadCacheProperties properties,
                         String instanceId) {
+        this(redis, objectMapper, properties, instanceId, null);
+    }
+
+    RedisCacheBackplane(StringRedisTemplate redis,
+                        ObjectMapper objectMapper,
+                        ReadCacheProperties properties,
+                        String instanceId,
+                        CircuitBreaker circuitBreaker) {
         this.redis = Objects.requireNonNull(redis, "redis");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.channel = Objects.requireNonNull(properties, "properties").redisChannel();
         this.keyPrefix = properties.redisKeyPrefix();
         this.shareSetTtl = properties.shareTtl().multipliedBy(2);
         this.instanceId = Objects.requireNonNull(instanceId, "instanceId");
+        this.circuitBreaker = circuitBreaker;
     }
 
     @Override
@@ -66,7 +87,7 @@ public final class RedisCacheBackplane implements CacheBackplane {
     @Override
     public Optional<Diagram> getDiagram(UUID id) {
         try {
-            String raw = redis.opsForValue().get(diagramKey(id));
+            String raw = callRedis(() -> redis.opsForValue().get(diagramKey(id)));
             if (raw == null) {
                 l2Misses.incrementAndGet();
                 return Optional.empty();
@@ -75,8 +96,7 @@ public final class RedisCacheBackplane implements CacheBackplane {
             l2Hits.incrementAndGet();
             return Optional.of(dto.toDomain());
         } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis L2 diagram read fallback to DB: {}", ex.getClass().getSimpleName());
+            recordReadFallback("Redis L2 diagram read fallback to DB", ex);
             return Optional.empty();
         }
     }
@@ -86,29 +106,26 @@ public final class RedisCacheBackplane implements CacheBackplane {
         if (ttl == null || ttl.isZero() || ttl.isNegative()) {
             return;
         }
+        String payload;
         try {
-            String payload = objectMapper.writeValueAsString(CachedDiagram.fromDomain(diagram));
-            redis.opsForValue().set(diagramKey(id), payload, ttl);
+            payload = objectMapper.writeValueAsString(CachedDiagram.fromDomain(diagram));
         } catch (Exception ex) {
             fallbacks.incrementAndGet();
-            log.warn("Redis L2 diagram write ignored: {}", ex.getClass().getSimpleName());
+            log.warn("Redis L2 diagram serialization ignored: {}", ex.getClass().getSimpleName());
+            return;
         }
+        runRedis("diagram write", () -> redis.opsForValue().set(diagramKey(id), payload, ttl));
     }
 
     @Override
     public void evictDiagram(UUID id) {
-        try {
-            redis.delete(diagramKey(id));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis L2 diagram evict failed: {}", ex.getClass().getSimpleName());
-        }
+        runRedis("diagram evict", () -> redis.delete(diagramKey(id)));
     }
 
     @Override
     public Optional<DiagramShare> getShare(String tokenHash, String rawToken) {
         try {
-            String raw = redis.opsForValue().get(shareKey(tokenHash));
+            String raw = callRedis(() -> redis.opsForValue().get(shareKey(tokenHash)));
             if (raw == null) {
                 l2Misses.incrementAndGet();
                 return Optional.empty();
@@ -117,8 +134,7 @@ public final class RedisCacheBackplane implements CacheBackplane {
             l2Hits.incrementAndGet();
             return Optional.of(dto.toDomain(rawToken));
         } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis L2 share read fallback to DB: {}", ex.getClass().getSimpleName());
+            recordReadFallback("Redis L2 share read fallback to DB", ex);
             return Optional.empty();
         }
     }
@@ -128,43 +144,39 @@ public final class RedisCacheBackplane implements CacheBackplane {
         if (ttl == null || ttl.isZero() || ttl.isNegative()) {
             return;
         }
+        String payload;
         try {
-            String payload = objectMapper.writeValueAsString(CachedShare.fromDomain(share));
+            payload = objectMapper.writeValueAsString(CachedShare.fromDomain(share));
+        } catch (Exception ex) {
+            fallbacks.incrementAndGet();
+            log.warn("Redis L2 share serialization ignored: {}", ex.getClass().getSimpleName());
+            return;
+        }
+        runRedis("share write", () -> {
             redis.opsForValue().set(shareKey(tokenHash), payload, ttl);
             redis.opsForValue().set(shareIdKey(share.getId()), tokenHash, ttl);
             String diagramShares = diagramSharesKey(share.getDiagramId());
             redis.opsForSet().add(diagramShares, tokenHash);
             redis.expire(diagramShares, shareSetTtl);
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis L2 share write ignored: {}", ex.getClass().getSimpleName());
-        }
+        });
     }
 
     @Override
     public void evictShare(String tokenHash) {
-        try {
-            redis.delete(shareKey(tokenHash));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis L2 share evict failed: {}", ex.getClass().getSimpleName());
-        }
+        runRedis("share evict", () -> redis.delete(shareKey(tokenHash)));
     }
 
     @Override
     public void onDiagramChanged(UUID id) {
-        try {
+        runRedis("invalidation onDiagramChanged", () -> {
             redis.delete(diagramKey(id));
             publish(InvalidationEvent.diagramChanged(instanceId, id));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis invalidation onDiagramChanged failed: {}", ex.getClass().getSimpleName());
-        }
+        });
     }
 
     @Override
     public void onDiagramDeleted(UUID id) {
-        try {
+        runRedis("invalidation onDiagramDeleted", () -> {
             String setKey = diagramSharesKey(id);
             Set<String> tokenHashes = redis.opsForSet().members(setKey);
             List<String> keysToDelete = new ArrayList<>();
@@ -177,26 +189,20 @@ public final class RedisCacheBackplane implements CacheBackplane {
             }
             redis.delete(keysToDelete);
             publish(InvalidationEvent.diagramDeleted(instanceId, id));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis invalidation onDiagramDeleted failed: {}", ex.getClass().getSimpleName());
-        }
+        });
     }
 
     @Override
     public void onShareChanged(String tokenHash) {
-        try {
+        runRedis("invalidation onShareChanged", () -> {
             redis.delete(shareKey(tokenHash));
             publish(InvalidationEvent.shareChanged(instanceId, tokenHash));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis invalidation onShareChanged failed: {}", ex.getClass().getSimpleName());
-        }
+        });
     }
 
     @Override
     public void onShareChangedById(UUID shareId) {
-        try {
+        runRedis("invalidation onShareChangedById", () -> {
             String idKey = shareIdKey(shareId);
             String tokenHash = redis.opsForValue().get(idKey);
             if (tokenHash != null) {
@@ -205,23 +211,16 @@ public final class RedisCacheBackplane implements CacheBackplane {
                 redis.delete(idKey);
             }
             publish(InvalidationEvent.shareChangedById(instanceId, shareId, tokenHash));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis invalidation onShareChangedById failed: {}", ex.getClass().getSimpleName());
-        }
+        });
     }
 
     @Override
     public void onSharesChanged() {
-        try {
-            publish(InvalidationEvent.sharesChanged(instanceId));
-        } catch (Exception ex) {
-            fallbacks.incrementAndGet();
-            log.warn("Redis invalidation onSharesChanged failed: {}", ex.getClass().getSimpleName());
-        }
+        runRedis("invalidation onSharesChanged",
+                () -> publish(InvalidationEvent.sharesChanged(instanceId)));
     }
 
-    /** Nhận bản tin Redis Pub/Sub (được gọi bởi MessageListenerAdapter hoặc unit test). */
+    /** Nhận bản tin Redis Pub/Sub được gọi bởi MessageListenerAdapter hoặc unit test. */
     public void onMessage(String payload) {
         InvalidationListener current = this.listener;
         if (current == null || payload == null || payload.isBlank()) {
@@ -282,6 +281,41 @@ public final class RedisCacheBackplane implements CacheBackplane {
             return "PONG".equalsIgnoreCase(pong);
         } catch (Exception ex) {
             return false;
+        }
+    }
+
+    private <T> T callRedis(Supplier<T> action) {
+        return circuitBreaker != null ? circuitBreaker.executeSupplier(action) : action.get();
+    }
+
+    private void runRedis(String operation, CheckedRunnable action) {
+        try {
+            if (circuitBreaker != null) {
+                circuitBreaker.executeCheckedRunnable(action);
+            } else {
+                action.run();
+            }
+        } catch (CallNotPermittedException ex) {
+            fallbacks.incrementAndGet();
+            log.debug("Redis circuit breaker open during {}: {}", operation, ex.getMessage());
+        } catch (Exception ex) {
+            fallbacks.incrementAndGet();
+            log.warn("Redis {} failed, failing open: {}", operation, ex.getClass().getSimpleName());
+        } catch (Throwable ex) {
+            if (ex instanceof Error error) {
+                throw error;
+            }
+            fallbacks.incrementAndGet();
+            log.warn("Redis {} failed, failing open: {}", operation, ex.getClass().getSimpleName());
+        }
+    }
+
+    private void recordReadFallback(String message, Exception ex) {
+        fallbacks.incrementAndGet();
+        if (ex instanceof CallNotPermittedException) {
+            log.debug("{}: circuit breaker open", message);
+        } else {
+            log.warn("{}: {}", message, ex.getClass().getSimpleName());
         }
     }
 

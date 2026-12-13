@@ -1,5 +1,6 @@
 package com.diagramio.config;
 
+import com.diagramio.domain.DependencyHealthCheck;
 import com.diagramio.infrastructure.cache.CacheBackplane;
 import com.diagramio.infrastructure.cache.NoopCacheBackplane;
 import com.diagramio.infrastructure.cache.ReadCache;
@@ -7,6 +8,8 @@ import com.diagramio.infrastructure.cache.ReadCacheProperties;
 import com.diagramio.infrastructure.cache.RedisCacheBackplane;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Ticker;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,10 +28,35 @@ public class ReadCacheConfig {
 
     @Bean
     @ConditionalOnProperty(name = "cache.mode", havingValue = "redis")
-    public RedisCacheBackplane redisCacheBackplane(StringRedisTemplate redisTemplate,
-                                                   ObjectMapper objectMapper,
-                                                   ReadCacheProperties properties) {
-        return new RedisCacheBackplane(redisTemplate, objectMapper, properties);
+    public RedisCacheBackplane redisCacheBackplane(
+            StringRedisTemplate redisTemplate,
+            ObjectMapper objectMapper,
+            ReadCacheProperties properties,
+            ObjectProvider<CircuitBreakerRegistry> circuitBreakerRegistryProvider) {
+        CircuitBreakerRegistry registry = circuitBreakerRegistryProvider.getIfAvailable();
+        CircuitBreaker circuitBreaker = registry == null ? null : registry.circuitBreaker("redisCache");
+        return new RedisCacheBackplane(redisTemplate, objectMapper, properties, circuitBreaker);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "cache.mode", havingValue = "redis")
+    public DependencyHealthCheck redisHealthCheck(RedisCacheBackplane backplane) {
+        return new DependencyHealthCheck() {
+            @Override
+            public String name() {
+                return "redis";
+            }
+
+            @Override
+            public boolean isUp() {
+                return backplane.isHealthy();
+            }
+
+            @Override
+            public boolean critical() {
+                return false;
+            }
+        };
     }
 
     @Bean

@@ -8,6 +8,7 @@ import com.diagramio.domain.diagram.DiagramQueryRepository;
 import com.diagramio.domain.diagram.DiagramSummary;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.infrastructure.cache.ReadCache;
+import io.github.resilience4j.retry.annotation.Retry;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -25,10 +26,10 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Adapter phía Đọc (CQRS Read Adapter) cài đặt {@link DiagramQueryRepository}.
- * Đọc danh sách/tìm kiếm/phân trang trực tiếp trên bảng chỉ mục mỏng {@code diagram_index} (mẫu Index Table,
- * không chứa cột JSONB {@code data} 2 MB), và chỉ trỏ khóa {@code id} sang bảng chính {@code diagrams}
- * (qua {@link ReadCache}) khi cần xem chi tiết toàn bộ nội dung sơ đồ.
+ * Adapter phía Đọc CQRS Read Adapter cài đặt {@link DiagramQueryRepository}.
+ * Đọc danh sách, tìm kiếm và phân trang trực tiếp trên bảng chỉ mục mỏng {@code diagram_index}
+ * theo mẫu Index Table không chứa cột JSONB {@code data} 2 MB, và chỉ trỏ khóa {@code id} sang
+ * bảng chính {@code diagrams} qua {@link ReadCache} khi cần xem chi tiết toàn bộ nội dung sơ đồ.
  */
 @Repository
 public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
@@ -51,11 +52,13 @@ public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public Optional<Diagram> findById(UUID id) {
         return cache.findDiagram(id, () -> repository.findById(id).map(mapper::toDomain));
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     @Transactional(readOnly = true)
     public DiagramPage findByOwnerId(UUID ownerId, DiagramType diagramType, String title, int page, int size) {
         var parameters = new LinkedHashMap<String, Object>();
@@ -64,12 +67,14 @@ public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     @Transactional(readOnly = true)
     public DiagramPage findPublicDiagrams(int page, int size) {
         return findPage("is_public = true", Map.of(), page, size);
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     @Transactional(readOnly = true)
     public DiagramCursorPage findByOwnerIdCursor(UUID ownerId, DiagramType diagramType, String title,
                                                  DiagramCursor cursor, int size) {
@@ -79,6 +84,7 @@ public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     @Transactional(readOnly = true)
     public DiagramCursorPage findPublicDiagramsCursor(DiagramCursor cursor, int size) {
         return findCursorPage("is_public = true", Map.of(), cursor, size);

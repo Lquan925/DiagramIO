@@ -1,5 +1,6 @@
 package com.diagramio.config;
 
+import com.diagramio.domain.DependencyHealthCheck;
 import com.diagramio.domain.access.DiagramAccess;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.export.DiagramDownloadService;
@@ -40,6 +41,27 @@ public class ExportConfig {
     @ConditionalOnProperty(name = "storage.minio.enabled", havingValue = "true")
     public MinioExportStorageAdapter minioExportStorageAdapter(MinioStorageProperties properties, Clock clock) {
         return new MinioExportStorageAdapter(properties, clock);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "storage.minio.enabled", havingValue = "true")
+    public DependencyHealthCheck minioHealthCheck(MinioExportStorageAdapter adapter) {
+        return new DependencyHealthCheck() {
+            @Override
+            public String name() {
+                return "minio";
+            }
+
+            @Override
+            public boolean isUp() {
+                return adapter.isHealthy();
+            }
+
+            @Override
+            public boolean critical() {
+                return false;
+            }
+        };
     }
 
     @Bean
