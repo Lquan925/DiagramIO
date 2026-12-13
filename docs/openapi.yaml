@@ -18,6 +18,9 @@ tags:
   name: Diagram Sharing
 - description: Lịch sử phiên bản (snapshot bất biến) và khôi phục sơ đồ
   name: Diagram versions
+- description: Cấp Valet Key (Pre-signed URL) tải trực tiếp sơ đồ và kết quả xuất
+    từ object storage
+  name: Exports
 - description: Trạng thái dịch vụ
   name: System
 - description: Truy xuất sơ đồ công khai thông qua mã chia sẻ (Không yêu cầu đăng
@@ -38,12 +41,6 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -62,6 +59,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Sai email hoặc mật khẩu
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
         "429":
           content:
             '*/*':
@@ -82,12 +86,6 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "204":
           description: Đã thu hồi refresh token
         "400":
@@ -102,6 +100,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       security:
       - bearerAuth: []
       summary: Thu hồi refresh token hiện tại
@@ -117,12 +122,6 @@ paths:
               $ref: "#/components/schemas/RefreshTokenRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -141,6 +140,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: "Refresh token sai, hết hạn hoặc đã dùng"
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
         "429":
           content:
             '*/*':
@@ -161,12 +167,6 @@ paths:
               $ref: "#/components/schemas/RegisterRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -186,6 +186,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Email hoặc username đã tồn tại
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
         "429":
           content:
             '*/*':
@@ -198,8 +205,8 @@ paths:
       - Auth
   /api/v1/diagrams:
     get:
-      description: "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size tối đ\
-        a 100. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor\
+      description: "Lọc theo loại UML hoặc ERD, tìm theo tên, phân trang với size\
+        \ tối đa 100. Hỗ trợ chế độ offset qua page hoặc keyset cursor qua pagination=cursor\
         \ hay cursor để bỏ qua chi phí đếm tổng."
       operationId: getMyDiagrams
       parameters:
@@ -229,8 +236,8 @@ paths:
           type: integer
           format: int32
           default: 20
-      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
-          \ trang đầu chế độ cursor"
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho trang\
+          \ đầu chế độ cursor"
         in: query
         name: cursor
         required: false
@@ -277,12 +284,6 @@ paths:
               $ref: "#/components/schemas/CreateDiagramRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -301,6 +302,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Chưa đăng nhập
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       security:
       - bearerAuth: []
       summary: Tạo sơ đồ mới
@@ -308,8 +316,8 @@ paths:
       - Diagrams
   /api/v1/diagrams/public:
     get:
-      description: "Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset\
-        \ cursor qua pagination=cursor hay cursor."
+      description: Không cần đăng nhập. Hỗ trợ chế độ offset qua page hoặc keyset
+        cursor qua pagination=cursor hay cursor.
       operationId: getPublicDiagrams
       parameters:
       - description: Chỉ số trang từ 0 ở chế độ offset
@@ -326,8 +334,8 @@ paths:
           type: integer
           format: int32
           default: 20
-      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho\
-          \ trang đầu chế độ cursor"
+      - description: "Con trỏ trang tiếp theo lấy từ nextCursor, truyền rỗng cho trang\
+          \ đầu chế độ cursor"
         in: query
         name: cursor
         required: false
@@ -469,12 +477,6 @@ paths:
               $ref: "#/components/schemas/UpdateDiagramRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -511,12 +513,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Sơ đồ đã bị người khác sửa (version lệch)
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       summary: Cập nhật sơ đồ
       tags:
       - Diagrams
   /api/v1/diagrams/{id}/download-url:
     get:
-      description: Kiểm tra quyền xem qua DiagramAccess (sơ đồ công khai, owner hoặc X-Share-Token còn hạn) rồi cấp Valet Key GET ngắn hạn để client tải trực tiếp từ object storage.
+      description: "Kiểm tra quyền xem qua DiagramAccess (sơ đồ công khai, owner hoặ\
+        c X-Share-Token còn hạn) rồi cấp Valet Key GET ngắn hạn để client tải trự\
+        c tiếp từ object storage."
       operationId: getDownloadUrl
       parameters:
       - in: path
@@ -535,7 +546,6 @@ paths:
           - json
           - svg
           - png
-          default: json
       responses:
         "200":
           content:
@@ -581,9 +591,9 @@ paths:
       - Exports
   /api/v1/diagrams/{id}/shares:
     get:
-      description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập. Hỗ trợ lọc status
-        (all, active, expired) và phân trang (page từ 0, size 1..100), sắp xếp mới
-        nhất trước.
+      description: "Chỉ chủ sở hữu (Owner) mới có quyền truy cập. Hỗ trợ lọc status\
+        \ (all, active, expired) và phân trang (page từ 0, size 1..100), sắp xếp mớ\
+        i nhất trước."
       operationId: getShares
       parameters:
       - in: path
@@ -602,26 +612,21 @@ paths:
           - all
           - active
           - expired
-          default: all
       - description: Trang từ 0
         in: query
         name: page
         required: false
         schema:
-          type: integer
-          format: int32
+          type: string
           minimum: 0
-          default: 0
       - description: Số mục mỗi trang
         in: query
         name: size
         required: false
         schema:
-          type: integer
-          format: int32
+          type: string
           maximum: 100
           minimum: 1
-          default: 20
       responses:
         "200":
           content:
@@ -634,7 +639,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: status không hợp lệ, page âm hoặc size ngoài 1..100
+          description: "status không hợp lệ, page âm hoặc size ngoài 1..100"
         "401":
           content:
             '*/*':
@@ -660,8 +665,8 @@ paths:
       - Diagram Sharing
     post:
       description: Tạo liên kết chia sẻ với quyền view (chỉ xem) hoặc edit (chỉnh
-        sửa). Chỉ chủ sở hữu mới có quyền. expiresAt phải ở tương lai; bỏ qua hoặc null
-        dùng TTL cấu hình (mặc định 7 ngày).
+        sửa). Chỉ chủ sở hữu mới có quyền. expiresAt phải ở tương lai; bỏ qua hoặc
+        null dùng TTL cấu hình (mặc định 7 ngày).
       operationId: createShare
       parameters:
       - in: path
@@ -677,12 +682,6 @@ paths:
               $ref: "#/components/schemas/CreateShareRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -694,7 +693,8 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: role không phải view/edit hoặc expiresAt không hợp lệ/không ở tương lai
+          description: role không phải view/edit hoặc expiresAt không hợp lệ/không
+            ở tương lai
         "401":
           content:
             '*/*':
@@ -713,6 +713,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Không tìm thấy sơ đồ hoặc liên kết chia sẻ
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       security:
       - bearerAuth: []
       summary: Tạo liên kết chia sẻ mới
@@ -763,8 +770,8 @@ paths:
       tags:
       - Diagram Sharing
     patch:
-      description: Đổi mức quyền (view <-> edit). Chỉ chủ sở hữu mới có quyền.
-        Giữ nguyên expiresAt, không gia hạn liên kết.
+      description: "Đổi mức quyền (view <-> edit). Chỉ chủ sở hữu mới có quyền. Giữ\
+        \ nguyên expiresAt, không gia hạn liên kết."
       operationId: updateShare
       parameters:
       - in: path
@@ -786,12 +793,6 @@ paths:
               $ref: "#/components/schemas/UpdateShareRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
@@ -822,6 +823,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Không tìm thấy sơ đồ hoặc liên kết chia sẻ
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       security:
       - bearerAuth: []
       summary: Thay đổi mức độ quyền chia sẻ
@@ -829,7 +837,9 @@ paths:
       - Diagram Sharing
   /api/v1/diagrams/{id}/versions:
     get:
-      description: "Owner hoặc link view/edit. Response đổi từ array sang PageResponse. Ví dụ /api/v1/diagrams/{id}/versions?page=0&size=10. Ghi đồng thời có thể dịch chuyển trang."
+      description: "Owner hoặc link view/edit. page bắt đầu từ 0, size 1..100. Response\
+        \ đổi từ array sang PageResponse. Ví dụ: /api/v1/diagrams/{id}/versions?page=0&size=10.\
+        \ Phiên bản mới có thể dịch chuyển ranh giới giữa các request."
       operationId: list
       parameters:
       - in: path
@@ -838,34 +848,35 @@ paths:
         schema:
           type: string
           format: uuid
-      - in: query
+      - description: Trang từ 0
+        in: query
         name: page
+        required: false
         schema:
-          type: integer
-          format: int32
+          type: string
           minimum: 0
-          default: 0
-      - in: query
+      - description: Số mục mỗi trang
+        in: query
         name: size
+        required: false
         schema:
-          type: integer
-          format: int32
-          minimum: 1
+          type: string
           maximum: 100
-          default: 10
+          minimum: 1
       responses:
-        "400":
-          description: Tham số sai kiểu hoặc ngoài giới hạn
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/PageResponseDiagramVersionSummaryResponse"
-          description: Danh sách phiên bản
+          description: "Trang metadata, không kèm snapshot data; trang vượt dữ liệ\
+            u có content rỗng"
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "page âm, size ngoài 1..100 hoặc tham số sai kiểu"
         "401":
           content:
             '*/*':
@@ -884,7 +895,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Không tìm thấy sơ đồ hoặc phiên bản
-      summary: Danh sách phiên bản đã lưu (mới nhất trước)
+      summary: Lịch sử phiên bản có phân trang (mới nhất trước)
       tags:
       - Diagram versions
     post:
@@ -903,12 +914,6 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateVersionRequest"
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "201":
           content:
             '*/*':
@@ -946,6 +951,13 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
           description: "Sơ đồ đã bị sửa sau version client gửi lên, hoặc có phiên\
             \ bản khác được lưu cùng lúc; tải lại rồi thử lại"
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       summary: Lưu snapshot dữ liệu hiện tại kèm ghi chú
       tags:
       - Diagram versions
@@ -997,7 +1009,8 @@ paths:
   /api/v1/diagrams/{id}/versions/{version_id}/restore:
     post:
       description: Owner hoặc editor. Trạng thái hiện tại được tự động lưu thành một
-        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1. Body bắt buộc expectedVersion từ GET diagram; lệch version trả 409 và không ghi dữ liệu.
+        snapshot sao lưu trước khi ghi đè; version của sơ đồ tăng thêm 1. Body bắt
+        buộc expectedVersion từ GET diagram.
       operationId: restore
       parameters:
       - in: path
@@ -1013,30 +1026,25 @@ paths:
           type: string
           format: uuid
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/RestoreVersionRequest"
+        required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "400":
-          description: Body thiếu hoặc expectedVersion không phải số nguyên không âm
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "200":
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/RestoreVersionResponse"
           description: Đã khôi phục
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Body thiếu hoặc expectedVersion không phải số nguyên không
+            âm
         "401":
           content:
             '*/*':
@@ -1060,13 +1068,22 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: "expectedVersion lệch version hiện tại; tải lại sơ đồ trước khi thử lại"
+          description: expectedVersion lệch version hiện tại; tải lại sơ đồ trước
+            khi thử lại
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
   /api/v1/exports/{jobId}:
     get:
-      description: Kiểm tra quyền xem sơ đồ hiện tại qua DiagramAccess; nếu job đã COMPLETED thì cấp Pre-signed URL GET ngắn hạn.
+      description: Kiểm tra quyền xem sơ đồ hiện tại qua DiagramAccess; nếu job đã
+        COMPLETED thì cấp Pre-signed URL GET ngắn hạn.
       operationId: getExportJob
       parameters:
       - in: path
@@ -1139,7 +1156,8 @@ paths:
   /api/v1/shares/{token}:
     get:
       description: Ai có token hợp lệ đều có thể xem cấu trúc sơ đồ và quyền tương
-        ứng (view/edit). Token hết hạn khi now >= expiresAt; URL trả 404 kể cả sơ đồ công khai.
+        ứng (view/edit). Token hết hạn khi now >= expiresAt; URL trả 404 kể cả sơ
+        đồ công khai.
       operationId: getSharedDiagram
       parameters:
       - in: path
@@ -1159,7 +1177,8 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: Token không tồn tại, đã bị thu hồi hoặc hết hạn (kể cả sơ đồ công khai)
+          description: "Token không tồn tại, đã bị thu hồi hoặc hết hạn (kể cả sơ\
+            \ đồ công khai)"
       security: []
       summary: Truy xuất thông tin và cấu trúc sơ đồ qua token chia sẻ
       tags:
@@ -1187,11 +1206,11 @@ paths:
       - Users
   /api/v1/users/me/password:
     patch:
-      description: Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên mọi
-        phiên đăng nhập trong cùng một transaction. Refresh token cũ trả 401 khi làm mới;
-        đăng nhập bằng mật khẩu mới để nhận token mới. Access token đã cấp vẫn có hiệu
-        lực đến khi hết hạn. Mật khẩu cũ sai hoặc dữ liệu không hợp lệ không làm thay đổi
-        mật khẩu hay thu hồi token.
+      description: Đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản trên
+        mọi phiên đăng nhập trong cùng một transaction. Refresh token cũ trả 401 khi
+        làm mới; đăng nhập bằng mật khẩu mới để nhận token mới. Access token đã cấp
+        vẫn có hiệu lực đến khi hết hạn. Mật khẩu cũ sai hoặc dữ liệu không hợp lệ
+        không làm thay đổi mật khẩu hay thu hồi token.
       operationId: changePassword
       requestBody:
         content:
@@ -1200,12 +1219,6 @@ paths:
               $ref: "#/components/schemas/ChangePasswordRequest"
         required: true
       responses:
-        "413":
-          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); data vượt 2 MiB vẫn trả 400
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "204":
           description: Đã đổi mật khẩu và thu hồi toàn bộ refresh token của tài khoản
         "400":
@@ -1220,6 +1233,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Tổng HTTP body vượt giới hạn cấu hình (mặc định 8 MiB); khác
+            với data 2 MiB trả 400
       security:
       - bearerAuth: []
       summary: Đổi mật khẩu (yêu cầu mật khẩu cũ)
@@ -1232,7 +1252,6 @@ components:
       properties:
         currentPassword:
           type: string
-          maxLength: 255
           minLength: 1
         newPassword:
           type: string
@@ -1258,7 +1277,8 @@ components:
           - string
           - "null"
           format: date-time
-          description: Thời điểm hết hạn, phải ở tương lai. Bỏ qua hoặc null dùng TTL cấu hình (mặc định 7 ngày).
+          description: "Thời điểm hết hạn, phải ở tương lai. Bỏ qua hoặc null dùng\
+            \ TTL cấu hình (mặc định 7 ngày)."
         role:
           type: string
           description: "Quyền hạn chia sẻ: view (chỉ xem) hoặc edit (chỉnh sửa)"
@@ -1387,9 +1407,8 @@ components:
             edges: []
         diagramId:
           type: string
-          maxLength: 255
-          minLength: 1
-        diagramType:
+          format: uuid
+        id:
           type: string
           format: uuid
         note:
@@ -1414,6 +1433,40 @@ components:
         versionNumber:
           type: integer
           format: int32
+    DownloadUrlResponse:
+      type: object
+      description: Valet Key tải trực tiếp sơ đồ từ object storage
+      properties:
+        contentType:
+          type: string
+          description: MIME Content-Type của tệp tải về
+        diagramId:
+          type: string
+          format: uuid
+          description: Mã định danh sơ đồ
+        downloadUrl:
+          type: string
+          description: Pre-signed URL chỉ cấp quyền GET trong thời gian ngắn
+        expiresAt:
+          type: string
+          format: date-time
+          description: Thời điểm hết hạn của URL (UTC)
+        expiresInSeconds:
+          type: integer
+          format: int64
+          description: Số giây còn hiệu lực của URL
+        format:
+          type: string
+          description: "Định dạng xuất (json, svg, png)"
+          example: json
+        sizeBytes:
+          type: integer
+          format: int64
+          description: Kích thước tệp theo byte
+        version:
+          type: integer
+          format: int32
+          description: Phiên bản nội dung của sơ đồ
     ErrorResponse:
       type: object
       properties:
@@ -1429,34 +1482,10 @@ components:
         timestamp:
           type: string
           format: date-time
-    DownloadUrlResponse:
-      type: object
-      description: Valet Key tải trực tiếp sơ đồ từ object storage
-      properties:
-        contentType:
-          type: string
-        diagramId:
-          type: string
-          format: uuid
-        downloadUrl:
-          type: string
-        expiresAt:
-          type: string
-          format: date-time
-        expiresInSeconds:
-          type: integer
-          format: int64
-        format:
-          type: string
-        sizeBytes:
-          type: integer
-          format: int64
-        version:
-          type: integer
-          format: int32
     ExportJobResponse:
       type: object
-      description: Trạng thái export job và Valet Key tải kết quả khi job đã hoàn tất
+      description: Trạng thái export job và Valet Key tải kết quả khi job đã hoàn
+        tất
       properties:
         contentType:
           type: string
@@ -1501,13 +1530,13 @@ components:
         password:
           type: string
           minLength: 1
-    PageResponseDiagramSummaryResponse:
+    PageResponseDiagramVersionSummaryResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/DiagramSummaryResponse"
+            $ref: "#/components/schemas/DiagramVersionSummaryResponse"
         page:
           type: integer
           format: int32
@@ -1562,15 +1591,16 @@ components:
           minLength: 0
     RestoreVersionRequest:
       type: object
-      required:
-      - expectedVersion
       properties:
         expectedVersion:
           type: integer
           format: int32
-          minimum: 0
+          description: "Version hiện tại của sơ đồ từ GET diagram, không phải số snapshot;\
+            \ lệch thì 409"
           example: 5
-          description: Version hiện tại từ GET diagram, không phải versionNumber của snapshot
+          minimum: 0
+      required:
+      - expectedVersion
     RestoreVersionResponse:
       type: object
       properties:
@@ -1610,7 +1640,8 @@ components:
           - string
           - "null"
           format: date-time
-          description: Liên kết hết hạn khi now >= expiresAt. Null chỉ dành cho liên kết cũ không hết hạn.
+          description: Liên kết hết hạn khi now >= expiresAt. Null chỉ dành cho liên
+            kết cũ không hết hạn.
         id:
           type: string
           format: uuid
@@ -1722,34 +1753,15 @@ components:
           format: uuid
         username:
           type: string
-
-    PageResponseDiagramVersionSummaryResponse:
-      type: object
-      properties:
-        content:
-          type: array
-          items:
-            $ref: "#/components/schemas/DiagramVersionSummaryResponse"
-        page:
-          type: integer
-          format: int32
-        size:
-          type: integer
-          format: int32
-        totalElements:
-          type: integer
-          format: int64
-        totalPages:
-          type: integer
-          format: int32
-
   securitySchemes:
     bearerAuth:
       bearerFormat: JWT
       scheme: bearer
       type: http
     shareToken:
-      description: "Token của link chia sẻ (view/edit), lấy từ POST /api/v1/diagrams/{id}/shares. Token hết hạn khi now >= expiresAt. Header hết hạn bị bỏ qua; JWT và quyền xem sơ đồ công khai vẫn áp dụng."
+      description: "Token của link chia sẻ (view/edit), lấy từ POST /api/v1/diagrams/{id}/shares.\
+        \ Token hết hạn khi now >= expiresAt. Header hết hạn bị bỏ qua; JWT và quyề\
+        n xem sơ đồ công khai vẫn áp dụng."
       in: header
       name: X-Share-Token
       type: apiKey
