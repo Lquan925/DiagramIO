@@ -1,0 +1,11 @@
+timestamp=2026-12-13T11:43:03.412646200Z
+java.version=21.0.4
+os.name=Windows 11
+os.arch=amd64
+availableProcessors=20
+samples=40
+concurrency=10
+cacheSamples=100
+postgres.image=postgres:15-alpine
+redis.image=redis:7.4-alpine
+minio.image=cgr.dev/chainguard/minio:latest

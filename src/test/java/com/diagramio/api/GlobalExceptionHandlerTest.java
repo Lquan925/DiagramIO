@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.exception.StorageUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
@@ -37,6 +38,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/duplicate")
         void duplicate() {
             throw new DataIntegrityViolationException("duplicate key value violates unique constraint \"users_email_key\"");
+        }
+
+        @GetMapping("/storage-down")
+        void storageDown() {
+            throw new StorageUnavailableException("Object storage is temporarily unavailable");
         }
 
         @GetMapping("/needs-param")
@@ -96,5 +102,13 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/json-only").contentType(MediaType.TEXT_PLAIN).content("x"))
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(jsonPath("$.status").value(415));
+    }
+
+    @Test
+    void serviceUnavailableExceptionBecomes503() throws Exception {
+        mockMvc.perform(get("/storage-down"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.message").value("Object storage is temporarily unavailable"));
     }
 }

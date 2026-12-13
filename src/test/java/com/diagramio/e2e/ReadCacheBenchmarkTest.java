@@ -63,7 +63,7 @@ class ReadCacheBenchmarkTest extends E2eTestBase {
             assertThat(data.path("nodes").get(0).path("label").asText()).hasSize(64 * 1024);
         }
         long queries = statistics.getPrepareStatementCount();
-        long expected = properties.mode() == ReadCacheProperties.Mode.LOCAL ? 0L : (long) SAMPLES * statementsPerRead;
+        long expected = properties.mode() != ReadCacheProperties.Mode.DISABLED ? 0L : (long) SAMPLES * statementsPerRead;
         assertThat(queries).as("SQL statements for %s in %s mode", scenario, properties.mode()).isEqualTo(expected);
         Arrays.sort(nanos);
         System.out.printf(Locale.ROOT,

@@ -3,16 +3,22 @@ package com.diagramio.infrastructure.share;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.share.DiagramShare;
 import com.diagramio.domain.share.DiagramShareRepository;
+import com.diagramio.domain.share.SharePage;
+import com.diagramio.domain.share.ShareStatusFilter;
 import com.diagramio.infrastructure.cache.ReadCache;
-import org.springframework.stereotype.Repository;
-
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Repository;
 
 @Repository
 public class DiagramShareRepositoryAdapter implements DiagramShareRepository {
+
+    private static final Sort DEFAULT_SORT = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
     private final DiagramShareJpaRepository jpaRepository;
     private final DiagramShareMapper mapper;
@@ -26,11 +32,15 @@ public class DiagramShareRepositoryAdapter implements DiagramShareRepository {
     }
 
     @Override
-    public List<DiagramShare> findByDiagramId(UUID diagramId) {
-        return jpaRepository.findByDiagramId(diagramId)
-                .stream()
-                .map(mapper::toDomain)
-                .collect(Collectors.toList());
+    public SharePage findByDiagramId(UUID diagramId, ShareStatusFilter status, Instant now, int page, int size) {
+        PageRequest pageable = PageRequest.of(page, size, DEFAULT_SORT);
+        Page<DiagramShareEntity> result = switch (status) {
+            case ALL -> jpaRepository.findByDiagramId(diagramId, pageable);
+            case ACTIVE -> jpaRepository.findActiveByDiagramId(diagramId, now, pageable);
+            case EXPIRED -> jpaRepository.findExpiredByDiagramId(diagramId, now, pageable);
+        };
+        List<DiagramShare> content = result.getContent().stream().map(mapper::toDomain).toList();
+        return new SharePage(content, result.getTotalElements());
     }
 
     @Override
@@ -55,7 +65,7 @@ public class DiagramShareRepositoryAdapter implements DiagramShareRepository {
     public boolean updateRole(UUID shareId, UUID diagramId, ShareRole role) {
         boolean updated = jpaRepository.updateRole(shareId, diagramId, role.value()) == 1;
         if (updated) {
-            cache.sharesChanged();
+            cache.shareChangedById(shareId);
         }
         return updated;
     }
@@ -63,7 +73,7 @@ public class DiagramShareRepositoryAdapter implements DiagramShareRepository {
     @Override
     public void deleteById(UUID id) {
         jpaRepository.deleteById(id);
-        cache.sharesChanged();
+        cache.shareChangedById(id);
     }
 
     @Override
