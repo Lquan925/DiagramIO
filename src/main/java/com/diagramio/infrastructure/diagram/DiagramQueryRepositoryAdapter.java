@@ -26,11 +26,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Adapter phía Đọc (CQRS Read Adapter) cài đặt {@link DiagramQueryRepository}.
- * Đọc chi tiết qua {@link ReadCache} (không mở transaction để cache phục vụ 0 SQL khi ấm)
- * và chạy SQL projection nhẹ (không kéo cột JSONB {@code data}) cho các truy vấn danh sách.
+ * Đọc danh sách/tìm kiếm/phân trang trực tiếp trên bảng chỉ mục mỏng {@code diagram_index} (mẫu Index Table,
+ * không chứa cột JSONB {@code data} 2 MB), và chỉ trỏ khóa {@code id} sang bảng chính {@code diagrams}
+ * (qua {@link ReadCache}) khi cần xem chi tiết toàn bộ nội dung sơ đồ.
  */
 @Repository
 public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
+
+    public static final String INDEX_TABLE = "diagram_index";
 
     private final DiagramJpaRepository repository;
     private final DiagramMapper mapper;
@@ -105,7 +108,7 @@ public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
                 WITH filtered AS NOT MATERIALIZED (
                     SELECT id, title, diagram_type, version, is_public, owner_id,
                            updated_by, created_at, updated_at
-                    FROM {h-schema}diagrams WHERE %s
+                    FROM {h-schema}diagram_index WHERE %s
                 )
                 SELECT p.id, p.title, p.diagram_type, p.version, p.is_public, p.owner_id,
                        p.updated_by, p.created_at, p.updated_at, totals.total
@@ -153,7 +156,7 @@ public class DiagramQueryRepositoryAdapter implements DiagramQueryRepository {
         String cursorSql = """
                 SELECT id, title, diagram_type, version, is_public, owner_id,
                        updated_by, created_at, updated_at
-                FROM {h-schema}diagrams
+                FROM {h-schema}diagram_index
                 WHERE %s
                 ORDER BY updated_at DESC, id DESC
                 LIMIT :limitPlusOne
