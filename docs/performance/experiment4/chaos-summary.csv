@@ -1,0 +1,4 @@
+dependency,total_requests,status_200,status_503,other_errors,p95_ms,health_while_down,health_status_while_down,recovered_state
+readReplica,129,128,0,1,841.773,DOWN,UP,closed
+redisCache,10,10,0,0,2055.14,DOWN,UP,open
+minioStorage,10,0,10,0,3132.657,DOWN,UP,closed

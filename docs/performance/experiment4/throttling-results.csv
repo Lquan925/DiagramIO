@@ -1,0 +1,4 @@
+scenario,total_requests,allowed_count,allowed_status,throttled_429_count,allowed_mean_ms,throttled_mean_ms,throttled_p95_ms
+AUTH_RATE_LIMIT_NGINX,25,10,401,15,85.7,2.027,3.261
+ANON_READ_THROTTLING_NGINX,85,60,200,25,8.189,3.212,2.691
+USER_READ_THROTTLING_NGINX,230,199,200,31,5.121,2.817,1.815
