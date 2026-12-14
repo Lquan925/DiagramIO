@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Immutable proposal. Repository operations must enforce ownership atomically on persisted state. */
+/** Immutable lifecycle with lease fencing and bounded reclaim. Repository mutations enforce ownership atomically. */
 public record ExportJob(UUID jobId, UUID diagramId, UUID requestedBy, ExportFormat format,
                         UUID snapshotRef, ExportJobStatus status, Instant createdAt,
                         Instant startedAt, Instant finishedAt, ExportArtifact artifact,
@@ -30,7 +30,9 @@ public record ExportJob(UUID jobId, UUID diagramId, UUID requestedBy, ExportForm
             case FAILED -> attemptCount > 0 && startedAt != null && finishedAt != null
                     && artifact == null && failure != null && noLease;
         };
-        if (!valid) throw new IllegalArgumentException("inconsistent export job state");
+        if (!valid) {
+            throw new IllegalArgumentException("inconsistent export job state");
+        }
         if ((startedAt != null && startedAt.isBefore(createdAt))
                 || (finishedAt != null && finishedAt.isBefore(startedAt))
                 || (leaseUpdatedAt != null && leaseUpdatedAt.isBefore(startedAt))
@@ -55,8 +57,12 @@ public record ExportJob(UUID jobId, UUID diagramId, UUID requestedBy, ExportForm
     public ExportJob claim(UUID token, Instant now, Duration leaseDuration, int maxAttempts) {
         Objects.requireNonNull(token, "token");
         requirePositive(leaseDuration);
-        if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be positive");
-        if (!canClaimAt(now)) throw new IllegalStateException("job is not claimable");
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException("maxAttempts must be positive");
+        }
+        if (!canClaimAt(now)) {
+            throw new IllegalStateException("job is not claimable");
+        }
         if (attemptCount >= maxAttempts) {
             return terminal(ExportJobStatus.FAILED, null, ExportFailure.ATTEMPTS_EXHAUSTED, now);
         }
@@ -66,7 +72,9 @@ public record ExportJob(UUID jobId, UUID diagramId, UUID requestedBy, ExportForm
     }
 
     public ExportLease activeLease() {
-        if (status != ExportJobStatus.PROCESSING) throw new IllegalStateException("no active lease");
+        if (status != ExportJobStatus.PROCESSING) {
+            throw new IllegalStateException("no active lease");
+        }
         return new ExportLease(leaseToken, attemptCount);
     }
 
@@ -103,7 +111,9 @@ public record ExportJob(UUID jobId, UUID diagramId, UUID requestedBy, ExportForm
                 || !now.isBefore(leaseExpiresAt)) {
             throw new IllegalStateException("lease is no longer owned");
         }
-        if (now.isBefore(leaseUpdatedAt)) throw new IllegalArgumentException("time moved backwards");
+        if (now.isBefore(leaseUpdatedAt)) {
+            throw new IllegalArgumentException("time moved backwards");
+        }
     }
 
     private static void requirePositive(Duration duration) {

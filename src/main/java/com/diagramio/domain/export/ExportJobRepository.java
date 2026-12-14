@@ -4,22 +4,21 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Proposed Primary-only repository. No production implementation exists yet.
- * Each mutation is atomic against the latest persisted state, including expiry and attempt fence.
- * Production adapters obtain authoritative DB time once inside the atomic operation.
- * Callers cannot supply a timestamp to bypass expiry checks; tests inject a repository clock.
+/**
+ * Port lưu trạng thái export job; mỗi mutation là nguyên tử theo trạng thái mới nhất,
+ * kiểm tra thời hạn lease và attempt fence.
  */
 public interface ExportJobRepository {
+
     /** Insert PENDING only; duplicate IDs must not overwrite existing jobs. */
     void insert(ExportJob pendingJob);
 
     /** Does not itself authorize reads. */
     Optional<ExportJob> findById(UUID jobId);
 
-    /** Empty: missing, terminal or lease still active. Otherwise returns newly leased job,
+    /**
+     * Empty if missing, terminal or lease still active. Otherwise returns newly leased job,
      * or FAILED/ATTEMPTS_EXHAUSTED if the expired job has consumed maxAttempts.
-     * Check the returned status before executing work. Token is fresh for every claim;
-     * increment the attempt atomically. Never implement this as an unlocked read then write.
      */
     Optional<ExportJob> claim(UUID jobId, UUID token, Duration leaseDuration, int maxAttempts);
 

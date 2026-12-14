@@ -7,6 +7,8 @@ import java.util.UUID;
 public record ExportLease(UUID token, int attempt) {
     public ExportLease {
         Objects.requireNonNull(token, "token");
-        if (attempt < 1) throw new IllegalArgumentException("attempt must be positive");
+        if (attempt < 1) {
+            throw new IllegalArgumentException("attempt must be positive");
+        }
     }
 }

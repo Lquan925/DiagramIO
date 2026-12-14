@@ -1,7 +1,7 @@
 package com.diagramio.domain.share;
 
 import com.diagramio.domain.access.ShareRole;
-import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public interface DiagramShareRepository {
 
-    List<DiagramShare> findByDiagramId(UUID diagramId);
+    SharePage findByDiagramId(UUID diagramId, ShareStatusFilter status, Instant now, int page, int size);
 
     Optional<DiagramShare> findById(UUID id);
 

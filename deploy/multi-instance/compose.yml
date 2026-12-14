@@ -4,6 +4,13 @@ x-backend: &backend
   image: diagramio-multi:${APP_IMAGE_TAG:-local}
   restart: unless-stopped
   environment: &backend-env
+    EXPORT_ASYNC_ENABLED: ${EXPORT_ASYNC_ENABLED:-true}
+    EXPORT_ASYNC_QUEUE_HOST: redis-queue
+    EXPORT_ASYNC_QUEUE_PORT: '6379'
+    EXPORT_ASYNC_PASSWORD_FILE: /run/secrets/redis_queue_password
+    EXPORT_ASYNC_CONCURRENCY: ${EXPORT_ASYNC_CONCURRENCY:-2}
+    EXPORT_ASYNC_MAX_ATTEMPTS: ${EXPORT_ASYNC_MAX_ATTEMPTS:-3}
+    SPRING_TASK_SCHEDULING_POOL_SIZE: '4'
     SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-primary:5432/${POSTGRES_DB:-diagram_multi}
     SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-diagram}
@@ -16,16 +23,28 @@ x-backend: &backend
     APP_HTTP_MAX_REQUEST_BODY_SIZE: ${APP_HTTP_MAX_REQUEST_BODY_SIZE:-8MB}
     SERVER_COMPRESSION_ENABLED: ${SERVER_COMPRESSION_ENABLED:-true}
     SERVER_COMPRESSION_MIN_RESPONSE_SIZE: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:-2KB}
-    CACHE_MODE: disabled
+    CACHE_MODE: ${CACHE_MODE:-redis}
+    REDIS_HOST: redis-cache
+    REDIS_PORT: 6379
+    STORAGE_MINIO_ENABLED: ${STORAGE_MINIO_ENABLED:-true}
+    STORAGE_MINIO_ENDPOINT: http://minio:9000
+    STORAGE_MINIO_PUBLIC_ENDPOINT: http://${MINIO_PUBLIC_HOST:-127.0.0.1}:${MINIO_PORT:-9000}
+    STORAGE_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in the private env file}
+    STORAGE_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in the private env file}
+    STORAGE_MINIO_BUCKET: ${STORAGE_MINIO_BUCKET:-diagramio-exports}
+    STORAGE_MINIO_PRESIGN_TTL: ${STORAGE_MINIO_PRESIGN_TTL:-60s}
     SHARING_DEFAULT_LINK_TTL: ${SHARING_DEFAULT_LINK_TTL:-7d}
     MONITORING_ALLOW_LOCAL: 'false'
     MONITORING_SECRET_TOKEN: ${MONITORING_SECRET_TOKEN:?Set a separate monitoring token}
     MANAGEMENT_ENDPOINTS_WEB_BASE_PATH: /actuator
     CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
     SAMPLE_ACCOUNT_ACTION: ${SAMPLE_ACCOUNT_ACTION:-disable}
+    RATE_LIMIT_THROTTLING_USER_MAX: ${RATE_LIMIT_THROTTLING_USER_MAX:-200}
+    RATE_LIMIT_THROTTLING_HEAVY_MAX: ${RATE_LIMIT_THROTTLING_HEAVY_MAX:-30}
     RATE_LIMIT_AUTH_STORE: ${RATE_LIMIT_AUTH_STORE:-postgres}
     RATE_LIMIT_AUTH_MAX_REQUESTS: ${RATE_LIMIT_AUTH_MAX_REQUESTS:-10}
     RATE_LIMIT_AUTH_WINDOW_SECONDS: ${RATE_LIMIT_AUTH_WINDOW_SECONDS:-60}
+  secrets: [redis_queue_password]
   expose: ['8080']
   networks: [private]
   cpus: ${BACKEND_CPUS:-1.0}
@@ -39,6 +58,10 @@ x-backend: &backend
   depends_on:
     postgres-primary:
       condition: service_healthy
+    redis-cache:
+      condition: service_healthy
+    minio:
+      condition: service_started
 
 services:
   redis-queue:
@@ -130,6 +153,34 @@ services:
       retries: 30
       start_period: 15s
 
+  redis-cache:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'no', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    networks: [private]
+    cpus: ${REDIS_CACHE_CPUS:-0.50}
+    mem_limit: ${REDIS_CACHE_MEMORY:-384m}
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+    ports:
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_PORT:-9000}:9000'
+      - '${MINIO_BIND_IP:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes: [minio_data:/data]
+    networks: [edge, private]
+    cpus: ${MINIO_CPUS:-0.50}
+    mem_limit: ${MINIO_MEMORY:-512m}
+
   backend-command:
     <<: *backend
     build:
@@ -138,6 +189,8 @@ services:
     environment:
       <<: *backend-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE_COMMAND:-command}
+      EXPORT_ASYNC_PUBLISHER_ENABLED: 'true'
+      EXPORT_ASYNC_WORKER_ENABLED: 'false'
       APP_CQRS_ROLE: command
       APP_DATASOURCE_REPLICA_ENABLED: 'false'
 
@@ -146,6 +199,8 @@ services:
     environment:
       <<: *backend-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE_QUERY:-query}
+      EXPORT_ASYNC_PUBLISHER_ENABLED: 'false'
+      EXPORT_ASYNC_WORKER_ENABLED: 'false'
       APP_CQRS_ROLE: query
       APP_DATASOURCE_REPLICA_ENABLED: 'true'
       SPRING_DATASOURCE_REPLICA_URL: jdbc:postgresql://postgres-replica:5432/${POSTGRES_DB:-diagram_multi}
@@ -158,8 +213,29 @@ services:
         condition: service_healthy
       postgres-replica:
         condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      minio:
+        condition: service_started
       backend-command:
         condition: service_healthy
+
+  export-worker:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      SPRING_PROFILES_ACTIVE: command
+      APP_CQRS_ROLE: command
+      APP_DATASOURCE_REPLICA_ENABLED: 'false'
+      EXPORT_ASYNC_PUBLISHER_ENABLED: 'false'
+      EXPORT_ASYNC_WORKER_ENABLED: 'true'
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+      minio:
+        condition: service_started
 
   nginx:
     image: nginx:1.28-alpine
@@ -180,6 +256,49 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    environment:
+      MONITORING_SECRET_TOKEN: ${MONITORING_SECRET_TOKEN:?Set a separate monitoring token}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        printf '%s' "$$MONITORING_SECRET_TOKEN" > /tmp/monitoring_token
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus \
+          --storage.tsdb.retention.time=7d
+    ports: ['${MONITORING_BIND_IP:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090']
+    volumes:
+      - './monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro'
+      - 'prometheus_data:/prometheus'
+    networks: [edge, private]
+    cpus: ${PROMETHEUS_CPUS:-0.5}
+    mem_limit: ${PROMETHEUS_MEMORY:-256m}
+    depends_on:
+      backend-command:
+        condition: service_healthy
+      backend-query:
+        condition: service_healthy
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    ports: ['${MONITORING_BIND_IP:-127.0.0.1}:${GRAFANA_PORT:-3001}:3000']
+    volumes:
+      - './monitoring/grafana/provisioning:/etc/grafana/provisioning:ro'
+      - './monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro'
+      - 'grafana_data:/var/lib/grafana'
+    networks: [edge, private]
+    cpus: ${GRAFANA_CPUS:-0.5}
+    mem_limit: ${GRAFANA_MEMORY:-256m}
+    depends_on:
+      - prometheus
 
 secrets:
   redis_queue_password:
@@ -191,6 +310,9 @@ volumes:
   redis_queue_data:
   postgres_primary_data:
   postgres_replica_data:
+  minio_data:
+  prometheus_data:
+  grafana_data:
 networks:
   edge: {}
   private:

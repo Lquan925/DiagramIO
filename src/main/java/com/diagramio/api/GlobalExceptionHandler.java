@@ -7,7 +7,10 @@ import com.diagramio.domain.exception.DomainException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.exception.ServiceUnavailableException;
 import com.diagramio.domain.exception.UnauthorizedException;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.stream.Collectors;
@@ -27,7 +30,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-/** Đổi ngoại lệ nghiệp vụ (và lỗi validate) thành mã HTTP + JSON lỗi thống nhất. */
+/** Đổi ngoại lệ nghiệp vụ và lỗi validate thành mã HTTP + JSON lỗi thống nhất. */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -74,8 +77,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Lỗi do client mà Spring MVC tự phát hiện (sai method, sai Content-Type, thiếu tham số/header,
-     * đường dẫn không tồn tại): giữ mã 4xx Spring đã chọn thay vì rơi xuống 500.
+     * Lỗi do client mà Spring MVC tự phát hiện như sai method, sai Content-Type, thiếu tham số hay header,
+     * hoặc đường dẫn không tồn tại: giữ mã 4xx Spring đã chọn thay vì rơi xuống 500.
      */
     @ExceptionHandler({HttpRequestMethodNotSupportedException.class, HttpMediaTypeNotSupportedException.class,
             MissingServletRequestParameterException.class, MissingRequestHeaderException.class,
@@ -88,12 +91,28 @@ public class GlobalExceptionHandler {
                 .body(body(status, springError.getBody().getDetail(), request));
     }
 
-    /** Ràng buộc CSDL (UNIQUE, FK...) bị vi phạm do hai request tranh nhau: 409, không lộ câu SQL. */
+    /** Ràng buộc CSDL như UNIQUE hoặc FK bị vi phạm do hai request tranh nhau: trả 409, không lộ câu SQL. */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
                                                              HttpServletRequest request) {
         log.warn("Data integrity violation on {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
         return build(HttpStatus.CONFLICT, "Request conflicts with existing data, please retry", request);
+    }
+
+    @ExceptionHandler(BulkheadFullException.class)
+    public ResponseEntity<ErrorResponse> handleBulkheadFull(BulkheadFullException ex, HttpServletRequest request) {
+        log.warn("Bulkhead full on {}: {}", request.getRequestURI(), ex.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", "1")
+                .body(body(HttpStatus.SERVICE_UNAVAILABLE, "Service is busy, please try again shortly", request));
+    }
+
+    @ExceptionHandler(CallNotPermittedException.class)
+    public ResponseEntity<ErrorResponse> handleCircuitOpen(CallNotPermittedException ex, HttpServletRequest request) {
+        log.warn("Circuit breaker open on {}: {}", request.getRequestURI(), ex.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", "5")
+                .body(body(HttpStatus.SERVICE_UNAVAILABLE, "Dependent service is temporarily unavailable", request));
     }
 
     @ExceptionHandler(Exception.class)
@@ -120,6 +139,9 @@ public class GlobalExceptionHandler {
         }
         if (ex instanceof InvalidInputException) {
             return HttpStatus.BAD_REQUEST;
+        }
+        if (ex instanceof ServiceUnavailableException) {
+            return HttpStatus.SERVICE_UNAVAILABLE;
         }
         return HttpStatus.INTERNAL_SERVER_ERROR;
     }

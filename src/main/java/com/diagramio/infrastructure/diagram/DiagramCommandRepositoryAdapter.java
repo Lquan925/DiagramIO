@@ -4,6 +4,8 @@ import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramCommandRepository;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.infrastructure.cache.ReadCache;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.retry.annotation.Retry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -11,8 +13,8 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Repository;
 
 /**
- * Adapter phía Ghi (CQRS Write Adapter) cài đặt {@link DiagramCommandRepository}.
- * Chịu trách nhiệm lưu JPA Entity kèm kiểm tra khóa lạc quan (@Version) và vô hiệu hóa {@link ReadCache}.
+ * Adapter phía Ghi CQRS Write Adapter cài đặt {@link DiagramCommandRepository}.
+ * Chịu trách nhiệm lưu JPA Entity kèm kiểm tra khóa lạc quan @Version và vô hiệu hóa {@link ReadCache}.
  */
 @Repository
 public class DiagramCommandRepositoryAdapter implements DiagramCommandRepository {
@@ -30,10 +32,11 @@ public class DiagramCommandRepositoryAdapter implements DiagramCommandRepository
     }
 
     /**
-     * Ghi ngay (saveAndFlush) để @Version kiểm tra và tăng version trong cùng lời gọi:
+     * Ghi ngay bằng saveAndFlush để @Version kiểm tra và tăng version trong cùng lời gọi:
      * nếu người khác vừa ghi trước thì trả về 409 thay vì lỗi lúc commit.
      */
     @Override
+    @Bulkhead(name = "diagramWrite", type = Bulkhead.Type.SEMAPHORE)
     public Diagram save(Diagram diagram) {
         try {
             Diagram saved = mapper.toDomain(repository.saveAndFlush(mapper.toEntity(diagram)));
@@ -46,6 +49,7 @@ public class DiagramCommandRepositoryAdapter implements DiagramCommandRepository
     }
 
     @Override
+    @Retry(name = "idempotentRead")
     public Optional<Diagram> findById(UUID id) {
         return cache.findDiagram(id, () -> repository.findById(id).map(mapper::toDomain));
     }

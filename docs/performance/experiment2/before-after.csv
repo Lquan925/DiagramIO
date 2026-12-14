@@ -1,0 +1,8 @@
+metric,window,before,after,unit
+post_p95,100 POST,10841.36709859996,2071.010647399953,ms
+listing_p95,20 seconds from spike,99.08702249998669,106.28137060007245,ms
+listing_p95,until last job completed,99.29604154999083,207.563080949967,ms
+status_poll_p95,until last job completed,158.77915680002266,470.5685862001244,ms
+all_jobs_complete,from spike,19.333509922027588,8.91891622543335,s
+snapshot_count,100 jobs,100,1,count
+snapshot_storage,table indexes TOAST,197566464,2039808,bytes

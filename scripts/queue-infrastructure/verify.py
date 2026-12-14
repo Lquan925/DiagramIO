@@ -13,7 +13,7 @@ def verify(out):
  started=False;consumer=None
  with tempfile.TemporaryDirectory(prefix='diagramio-queue-') as temp:
   secretfile=Path(temp)/'secret.txt';secretfile.write_text('a'*64)
-  envfile=Path(temp)/'synthetic.env';envfile.write_text('REDIS_QUEUE_PASSWORD_FILE='+secretfile.as_posix()+'\n'+'POSTGRES_REPLICATION_PASSWORD=synthetic-replication-only\nPOSTGRES_PASSWORD=synthetic-only\nJWT_SECRET=synthetic-only-not-a-real-secret\nMONITORING_SECRET_TOKEN=synthetic-only\n')
+  envfile=Path(temp)/'synthetic.env';envfile.write_text('REDIS_QUEUE_PASSWORD_FILE='+secretfile.as_posix()+'\n'+'MINIO_ROOT_USER=synthetic-test\nMINIO_ROOT_PASSWORD=synthetic-minio-password\nPOSTGRES_REPLICATION_PASSWORD=synthetic-replication-only\nPOSTGRES_PASSWORD=synthetic-only\nJWT_SECRET=synthetic-only-not-a-real-secret\nMONITORING_SECRET_TOKEN=synthetic-only\n')
   project='diagramio-queue-test-'+uuid.uuid4().hex[:10]
   base=['compose','--env-file',str(envfile),'-p',project,'-f',str(ROOT/'deploy/multi-instance/compose.yml')]
   try:

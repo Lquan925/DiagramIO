@@ -11,11 +11,12 @@ import jakarta.persistence.EntityManager;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 /**
- * Adapter tổng hợp cho {@link DiagramRepository} (dùng bởi các module liên quan như Share và Version),
+ * Adapter tổng hợp cho {@link DiagramRepository} dùng bởi các module liên quan như Share và Version,
  * ủy quyền thao tác ghi sang {@link DiagramCommandRepositoryAdapter} và thao tác đọc sang {@link DiagramQueryRepositoryAdapter}.
  */
 @Repository
@@ -24,7 +25,6 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
     private final DiagramCommandRepositoryAdapter commandAdapter;
     private final DiagramQueryRepositoryAdapter queryAdapter;
 
-    @Autowired
     public DiagramRepositoryAdapter(DiagramJpaRepository repository, DiagramMapper mapper,
                                     EntityManager entityManager, ReadCache cache) {
         this(new DiagramCommandRepositoryAdapter(repository, mapper, cache),
@@ -35,6 +35,19 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                                     DiagramQueryRepositoryAdapter queryAdapter) {
         this.commandAdapter = Objects.requireNonNull(commandAdapter, "commandAdapter must not be null");
         this.queryAdapter = Objects.requireNonNull(queryAdapter, "queryAdapter must not be null");
+    }
+
+    @Autowired
+    public DiagramRepositoryAdapter(ObjectProvider<DiagramCommandRepositoryAdapter> commandAdapterProvider,
+                                    ObjectProvider<DiagramQueryRepositoryAdapter> queryAdapterProvider,
+                                    DiagramJpaRepository repository,
+                                    DiagramMapper mapper,
+                                    EntityManager entityManager,
+                                    ReadCache cache) {
+        this(commandAdapterProvider.getIfAvailable(
+                        () -> new DiagramCommandRepositoryAdapter(repository, mapper, cache)),
+                queryAdapterProvider.getIfAvailable(
+                        () -> new DiagramQueryRepositoryAdapter(repository, mapper, entityManager, cache)));
     }
 
     @Override

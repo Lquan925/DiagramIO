@@ -1,3 +1,9 @@
+> **Cập nhật triển khai 14/12/2026:** đã ghép `origin/main` 6bc8bac,
+> dùng chung model/renderer/MinIO của main và lease của Trang. Đã bổ sung V9,
+> PostgreSQL job/snapshot/outbox, POST và Redis Worker. Các câu “chưa triển khai”
+> bên dưới mô tả bản đề xuất 13/12, được thay thế bởi [hợp đồng triển khai](async-export.md).
+> Không suy diễn việc merge code thành xác nhận của từng thành viên.
+
 # Hợp đồng export đề xuất - Trang
 
 **Bản cập nhật lease/reclaim theo góp ý Phong, 13/12/2026.**

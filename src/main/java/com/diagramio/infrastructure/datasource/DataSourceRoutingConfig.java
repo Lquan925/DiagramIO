@@ -1,6 +1,8 @@
 package com.diagramio.infrastructure.datasource;
 
+import com.diagramio.domain.DependencyHealthCheck;
 import com.zaxxer.hikari.HikariDataSource;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.sql.Connection;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -21,7 +23,7 @@ import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
  * Cấu hình cặp HikariDataSource cho PostgreSQL Primary và Read Replica,
  * bọc bằng {@link ReplicationRoutingDataSource} và {@link LazyConnectionDataSourceProxy}.
  *
- * <p>Chỉ kích hoạt khi {@code app.datasource.replica.enabled=true}. Khi tắt (mặc định ở dev/test),
+ * <p>Chỉ kích hoạt khi {@code app.datasource.replica.enabled=true}. Khi tắt ở dev hoặc test,
  * Spring Boot giữ nguyên cấu hình DataSource đơn mặc định.
  *
  * <p>{@link LazyConnectionDataSourceProxy} là bắt buộc để Spring hoãn lấy JDBC connection cho tới
@@ -83,15 +85,48 @@ public class DataSourceRoutingConfig {
     public ReplicationRoutingDataSource routingDataSource(
             @Qualifier("primaryDataSource") DataSource primaryDataSource,
             @Qualifier("replicaDataSource") DataSource replicaDataSource,
-            @Value("${app.cqrs.role:all}") String cqrsRole) {
+            @Value("${app.cqrs.role:all}") String cqrsRole,
+            ObjectProvider<CircuitBreakerRegistry> circuitBreakerRegistryProvider) {
         boolean allowReplica = !"command".equalsIgnoreCase(cqrsRole == null ? "" : cqrsRole.trim());
-        ReplicationRoutingDataSource routing = new ReplicationRoutingDataSource(allowReplica);
+        ReplicationRoutingDataSource routing = new ReplicationRoutingDataSource(
+                allowReplica,
+                primaryDataSource,
+                replicaDataSource,
+                () -> {
+                    CircuitBreakerRegistry registry = circuitBreakerRegistryProvider.getIfAvailable();
+                    return registry == null ? null : registry.circuitBreaker("readReplica");
+                });
         routing.setTargetDataSources(Map.of(
                 DataSourceType.PRIMARY, primaryDataSource,
                 DataSourceType.REPLICA, replicaDataSource));
         routing.setDefaultTargetDataSource(primaryDataSource);
         routing.afterPropertiesSet();
         return routing;
+    }
+
+    @Bean
+    public DependencyHealthCheck readReplicaHealthCheck(
+            @Qualifier("replicaDataSource") DataSource replicaDataSource) {
+        return new DependencyHealthCheck() {
+            @Override
+            public String name() {
+                return "readReplica";
+            }
+
+            @Override
+            public boolean isUp() {
+                try (Connection conn = replicaDataSource.getConnection()) {
+                    return conn.isValid(1);
+                } catch (Exception ex) {
+                    return false;
+                }
+            }
+
+            @Override
+            public boolean critical() {
+                return false;
+            }
+        };
     }
 
     @Bean

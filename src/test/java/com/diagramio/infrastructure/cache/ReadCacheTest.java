@@ -15,10 +15,15 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -271,12 +276,15 @@ class ReadCacheTest {
     }
 
     @Test
-    void deletingDiagramClearsItsDiagramAndAllCachedShareEntries() {
+    void deletingDiagramClearsItsDiagramAndMatchingShareEntriesOnly() {
         UUID otherId = UUID.randomUUID();
+        DiagramShare unrelatedShare = new DiagramShare(UUID.randomUUID(), otherId, "other-token",
+                ShareRole.VIEW, NOW, null);
         cache.findDiagram(DIAGRAM_ID, () -> Optional.of(diagram(DIAGRAM_ID, "Deleted")));
         cache.findDiagram(otherId, () -> Optional.of(diagram(otherId, "Unrelated")));
         cache.findShare(TOKEN, () -> Optional.of(share(TOKEN, ShareRole.EDIT, null)));
         cache.findShare("second", () -> Optional.of(share("second", ShareRole.VIEW, null)));
+        cache.findShare("other-token", () -> Optional.of(unrelatedShare));
 
         cache.diagramDeleted(DIAGRAM_ID);
 
@@ -284,6 +292,7 @@ class ReadCacheTest {
         assertThat(cache.findShare(TOKEN, Optional::empty)).isEmpty();
         assertThat(cache.findShare("second", Optional::empty)).isEmpty();
         assertThat(cache.findDiagram(otherId, Optional::empty)).isPresent();
+        assertThat(cache.findShare("other-token", Optional::empty)).contains(unrelatedShare);
     }
 
     @Test
@@ -525,6 +534,237 @@ class ReadCacheTest {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new AssertionError("Interrupted", ex);
+        }
+    }
+
+    @Test
+    void concurrentDiagramMissesCoalesceIntoSingleLoadAndReturnIndependentCopies() throws Exception {
+        int threads = 6;
+        Diagram expected = diagram(DIAGRAM_ID, "Coalesced");
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Optional<Diagram>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return cache.findDiagram(DIAGRAM_ID, () -> {
+                        calls.incrementAndGet();
+                        loaderStarted.countDown();
+                        awaitLatch(releaseLoader);
+                        return Optional.of(diagram(DIAGRAM_ID, "Coalesced"));
+                    });
+                }));
+            }
+            assertThat(loaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            releaseLoader.countDown();
+
+            Set<Diagram> distinctInstances = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Future<Optional<Diagram>> future : futures) {
+                Diagram loaded = future.get(5, TimeUnit.SECONDS).orElseThrow();
+                assertThat(loaded).usingRecursiveComparison().isEqualTo(expected);
+                distinctInstances.add(loaded);
+                mutateEveryField(loaded);
+            }
+            assertThat(calls).hasValue(1);
+            assertThat(distinctInstances).hasSize(threads);
+            assertThat(cache.findDiagram(DIAGRAM_ID, Optional::empty).orElseThrow())
+                    .usingRecursiveComparison().isEqualTo(expected);
+        } finally {
+            releaseLoader.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void concurrentShareMissesCoalesceIntoSingleLoad() throws Exception {
+        int threads = 6;
+        DiagramShare expected = share(TOKEN, ShareRole.EDIT, null);
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Optional<DiagramShare>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return cache.findShare(TOKEN, () -> {
+                        calls.incrementAndGet();
+                        loaderStarted.countDown();
+                        awaitLatch(releaseLoader);
+                        return Optional.of(expected);
+                    });
+                }));
+            }
+            assertThat(loaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            releaseLoader.countDown();
+
+            for (Future<Optional<DiagramShare>> future : futures) {
+                assertThat(future.get(5, TimeUnit.SECONDS)).contains(expected);
+            }
+            assertThat(calls).hasValue(1);
+        } finally {
+            releaseLoader.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void coalescedLeaderFailurePropagatesToFollowersWithoutPoisoningCache() throws Exception {
+        int threads = 4;
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        IllegalStateException failure = new IllegalStateException("DB read error");
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Optional<Diagram>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return cache.findDiagram(DIAGRAM_ID, () -> {
+                        loaderStarted.countDown();
+                        awaitLatch(releaseLoader);
+                        throw failure;
+                    });
+                }));
+            }
+            assertThat(loaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            releaseLoader.countDown();
+
+            for (Future<Optional<Diagram>> future : futures) {
+                assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS))
+                        .hasCause(failure);
+            }
+            Diagram recovered = diagram(DIAGRAM_ID, "Recovered");
+            assertThat(cache.findDiagram(DIAGRAM_ID, () -> Optional.of(recovered)).orElseThrow())
+                    .usingRecursiveComparison().isEqualTo(recovered);
+        } finally {
+            releaseLoader.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void coalescedMissRetriesOnceWhenInvalidatedInFlight() throws Exception {
+        int threads = 4;
+        Diagram stale = diagram(DIAGRAM_ID, "Stale");
+        Diagram fresh = diagram(DIAGRAM_ID, "Fresh");
+        fresh.setVersion(2);
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CountDownLatch firstRelease = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Optional<Diagram>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return cache.findDiagram(DIAGRAM_ID, () -> {
+                        if (calls.incrementAndGet() == 1) {
+                            firstStarted.countDown();
+                            awaitLatch(firstRelease);
+                            return Optional.of(stale);
+                        }
+                        return Optional.of(fresh);
+                    });
+                }));
+            }
+            assertThat(firstStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            cache.diagramChanged(DIAGRAM_ID);
+            firstRelease.countDown();
+
+            for (Future<Optional<Diagram>> future : futures) {
+                assertThat(future.get(5, TimeUnit.SECONDS).orElseThrow())
+                        .usingRecursiveComparison().isEqualTo(fresh);
+            }
+            assertThat(calls).hasValue(2);
+            assertThat(cache.findDiagram(DIAGRAM_ID, Optional::empty).orElseThrow())
+                    .usingRecursiveComparison().isEqualTo(fresh);
+        } finally {
+            firstRelease.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void shareChangedByIdEvictsOnlyMatchingShareAndRetriesOnlyMatchingInFlightLoad() throws Exception {
+        DiagramShare share1 = share(TOKEN, ShareRole.EDIT, null);
+        DiagramShare share2 = share("second", ShareRole.VIEW, null);
+        cache.findShare(TOKEN, () -> Optional.of(share1));
+        cache.findShare("second", () -> Optional.of(share2));
+
+        cache.shareChangedById(share1.getId());
+        assertThat(cache.findShare(TOKEN, Optional::empty)).isEmpty();
+        assertThat(cache.findShare("second", Optional::empty)).contains(share2);
+
+        // Now verify in-flight scoping by shareId.
+        ReadCache freshCache = newCache(ReadCacheProperties.Mode.LOCAL, 16_384, 10);
+        DiagramShare updated1 = new DiagramShare(share1.getId(), DIAGRAM_ID, TOKEN, ShareRole.VIEW, NOW, null);
+        InFlightLoader<DiagramShare> loader1 = new InFlightLoader<>(share1, Optional.of(updated1));
+        InFlightLoader<DiagramShare> loader2 = new InFlightLoader<>(share2, Optional.empty());
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Optional<DiagramShare>> res1 = executor.submit(() -> freshCache.findShare(TOKEN, loader1));
+            Future<Optional<DiagramShare>> res2 = executor.submit(() -> freshCache.findShare("second", loader2));
+            assertThat(loader1.started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(loader2.started.await(5, TimeUnit.SECONDS)).isTrue();
+
+            freshCache.shareChangedById(share1.getId());
+            loader1.release.countDown();
+            loader2.release.countDown();
+
+            assertThat(res1.get(5, TimeUnit.SECONDS)).contains(updated1);
+            assertThat(res2.get(5, TimeUnit.SECONDS)).contains(share2);
+            assertThat(loader1.calls).hasValue(2);
+            assertThat(loader2.calls).hasValue(1);
+        } finally {
+            loader1.release.countDown();
+            loader2.release.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void diagramDeletedRetriesOnlyInFlightSharesOfDeletedDiagram() throws Exception {
+        UUID otherDiagramId = UUID.randomUUID();
+        DiagramShare targetShare = share(TOKEN, ShareRole.EDIT, null);
+        DiagramShare otherShare = new DiagramShare(UUID.randomUUID(), otherDiagramId, "other-token",
+                ShareRole.VIEW, NOW, null);
+        InFlightLoader<DiagramShare> targetLoader = new InFlightLoader<>(targetShare, Optional.empty());
+        InFlightLoader<DiagramShare> otherLoader = new InFlightLoader<>(otherShare, Optional.empty());
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Optional<DiagramShare>> targetFuture = executor.submit(() -> cache.findShare(TOKEN, targetLoader));
+            Future<Optional<DiagramShare>> otherFuture = executor.submit(() -> cache.findShare("other-token", otherLoader));
+            assertThat(targetLoader.started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(otherLoader.started.await(5, TimeUnit.SECONDS)).isTrue();
+
+            cache.diagramDeleted(DIAGRAM_ID);
+            targetLoader.release.countDown();
+            otherLoader.release.countDown();
+
+            assertThat(targetFuture.get(5, TimeUnit.SECONDS)).isEmpty();
+            assertThat(otherFuture.get(5, TimeUnit.SECONDS)).contains(otherShare);
+            assertThat(targetLoader.calls).hasValue(2);
+            assertThat(otherLoader.calls).hasValue(1);
+            assertThat(cache.findShare("other-token", Optional::empty)).contains(otherShare);
+        } finally {
+            targetLoader.release.countDown();
+            otherLoader.release.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 

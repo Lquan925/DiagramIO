@@ -17,6 +17,8 @@ import com.diagramio.domain.diagram.DiagramData;
 import com.diagramio.domain.diagram.DiagramType;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.share.DiagramShare;
+import com.diagramio.domain.share.SharePage;
+import com.diagramio.domain.share.ShareStatusFilter;
 import com.diagramio.domain.version.DiagramVersion;
 import com.diagramio.domain.version.DiagramVersionRepository;
 import com.diagramio.domain.version.DiagramVersionService;
@@ -46,6 +48,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -256,15 +262,24 @@ class ReadCacheAdaptersTest {
     }
 
     @Test
-    void successfulRoleDowngradeInvalidatesEditorPermission() {
+    void successfulRoleDowngradeInvalidatesOnlyMatchingShareAndLeavesOtherTokensWarm() {
+        String otherToken = "other-share";
+        DiagramShare otherShare = new DiagramShare(UUID.randomUUID(), DIAGRAM_ID, otherToken,
+                ShareRole.VIEW, NOW, NOW.plusSeconds(120));
+        when(shareJpa.findByShareToken(otherToken)).thenReturn(Optional.of(shareMapper.toEntity(otherShare)));
+        shares.findByShareToken(otherToken);
+
         warmShare();
         when(shareJpa.updateRole(SHARE_ID, DIAGRAM_ID, ShareRole.VIEW.value())).thenReturn(1);
         when(shareJpa.findByShareToken(TOKEN)).thenReturn(Optional.of(shareMapper.toEntity(share(ShareRole.VIEW))));
 
         assertThat(shares.updateRole(SHARE_ID, DIAGRAM_ID, ShareRole.VIEW)).isTrue();
         assertThat(shares.findByShareToken(TOKEN).orElseThrow().getRole()).isEqualTo(ShareRole.VIEW);
+        assertThat(shares.findByShareToken(otherToken).orElseThrow())
+                .usingRecursiveComparison().isEqualTo(otherShare);
         verify(shareJpa).updateRole(SHARE_ID, DIAGRAM_ID, ShareRole.VIEW.value());
         verify(shareJpa, times(2)).findByShareToken(TOKEN);
+        verify(shareJpa, times(1)).findByShareToken(otherToken);
     }
 
     @Test
@@ -279,7 +294,13 @@ class ReadCacheAdaptersTest {
     }
 
     @Test
-    void shareDeletionRevokesCachedPermission() {
+    void shareDeletionRevokesOnlyMatchingShareAndLeavesOtherTokensWarm() {
+        String otherToken = "other-share";
+        DiagramShare otherShare = new DiagramShare(UUID.randomUUID(), DIAGRAM_ID, otherToken,
+                ShareRole.VIEW, NOW, NOW.plusSeconds(120));
+        when(shareJpa.findByShareToken(otherToken)).thenReturn(Optional.of(shareMapper.toEntity(otherShare)));
+        shares.findByShareToken(otherToken);
+
         warmShare();
         warmDiagram();
         when(shareJpa.findByShareToken(TOKEN)).thenReturn(Optional.empty());
@@ -287,9 +308,12 @@ class ReadCacheAdaptersTest {
         shares.deleteById(SHARE_ID);
 
         assertThat(shares.findByShareToken(TOKEN)).isEmpty();
+        assertThat(shares.findByShareToken(otherToken).orElseThrow())
+                .usingRecursiveComparison().isEqualTo(otherShare);
         assertThat(diagrams.findById(DIAGRAM_ID)).isPresent();
         verify(shareJpa).deleteById(SHARE_ID);
         verify(shareJpa, times(2)).findByShareToken(TOKEN);
+        verify(shareJpa, times(1)).findByShareToken(otherToken);
         verify(diagramJpa).findById(DIAGRAM_ID);
     }
 
@@ -317,14 +341,20 @@ class ReadCacheAdaptersTest {
     }
 
     @Test
-    void diagramDeletionInvalidatesDiagramAndCascadedShareTokens() {
+    void diagramDeletionInvalidatesOnlyDeletedDiagramAndItsShareTokens() {
         warmDiagram();
         warmShare();
         String secondToken = "second-share";
         DiagramShare secondShare = new DiagramShare(UUID.randomUUID(), DIAGRAM_ID, secondToken,
                 ShareRole.VIEW, NOW, null);
+        UUID otherDiagramId = UUID.randomUUID();
+        String otherDiagramToken = "other-diagram-share";
+        DiagramShare otherDiagramShare = new DiagramShare(UUID.randomUUID(), otherDiagramId, otherDiagramToken,
+                ShareRole.EDIT, NOW, null);
         when(shareJpa.findByShareToken(secondToken)).thenReturn(Optional.of(shareMapper.toEntity(secondShare)));
+        when(shareJpa.findByShareToken(otherDiagramToken)).thenReturn(Optional.of(shareMapper.toEntity(otherDiagramShare)));
         shares.findByShareToken(secondToken);
+        shares.findByShareToken(otherDiagramToken);
         when(diagramJpa.findById(DIAGRAM_ID)).thenReturn(Optional.empty());
         when(shareJpa.findByShareToken(TOKEN)).thenReturn(Optional.empty());
         when(shareJpa.findByShareToken(secondToken)).thenReturn(Optional.empty());
@@ -334,10 +364,40 @@ class ReadCacheAdaptersTest {
         assertThat(diagrams.findById(DIAGRAM_ID)).isEmpty();
         assertThat(shares.findByShareToken(TOKEN)).isEmpty();
         assertThat(shares.findByShareToken(secondToken)).isEmpty();
+        assertThat(shares.findByShareToken(otherDiagramToken).orElseThrow())
+                .usingRecursiveComparison().isEqualTo(otherDiagramShare);
         verify(diagramJpa).deleteById(DIAGRAM_ID);
         verify(diagramJpa, times(2)).findById(DIAGRAM_ID);
         verify(shareJpa, times(2)).findByShareToken(TOKEN);
         verify(shareJpa, times(2)).findByShareToken(secondToken);
+        verify(shareJpa, times(1)).findByShareToken(otherDiagramToken);
+    }
+
+    @Test
+    void findByDiagramIdRoutesStatusFiltersAndStableSort() {
+        PageRequest expectedPage = PageRequest.of(1, 1,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+        DiagramShare s = share(ShareRole.VIEW);
+        DiagramShareEntity entity = shareMapper.toEntity(s);
+
+        when(shareJpa.findByDiagramId(DIAGRAM_ID, expectedPage))
+                .thenReturn(new PageImpl<>(List.of(entity), expectedPage, 12));
+        when(shareJpa.findActiveByDiagramId(DIAGRAM_ID, NOW, expectedPage))
+                .thenReturn(new PageImpl<>(List.of(entity), expectedPage, 7));
+        when(shareJpa.findExpiredByDiagramId(DIAGRAM_ID, NOW, expectedPage))
+                .thenReturn(new PageImpl<>(List.of(entity), expectedPage, 5));
+
+        SharePage all = shares.findByDiagramId(DIAGRAM_ID, ShareStatusFilter.ALL, NOW, 1, 1);
+        SharePage active = shares.findByDiagramId(DIAGRAM_ID, ShareStatusFilter.ACTIVE, NOW, 1, 1);
+        SharePage expired = shares.findByDiagramId(DIAGRAM_ID, ShareStatusFilter.EXPIRED, NOW, 1, 1);
+
+        assertThat(all.totalElements()).isEqualTo(12);
+        assertThat(all.content()).hasSize(1);
+        assertThat(active.totalElements()).isEqualTo(7);
+        assertThat(expired.totalElements()).isEqualTo(5);
+        verify(shareJpa).findByDiagramId(DIAGRAM_ID, expectedPage);
+        verify(shareJpa).findActiveByDiagramId(DIAGRAM_ID, NOW, expectedPage);
+        verify(shareJpa).findExpiredByDiagramId(DIAGRAM_ID, NOW, expectedPage);
     }
 
     @Test

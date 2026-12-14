@@ -83,12 +83,14 @@ class ShareServiceTest {
     void getShares_OwnerSuccess() {
         when(diagramRepository.findById(diagramId)).thenReturn(Optional.of(sampleDiagram));
         DiagramShare share = new DiagramShare(UUID.randomUUID(), diagramId, "token123", ShareRole.VIEW, NOW, EXPIRES_AT);
-        when(shareRepository.findByDiagramId(diagramId)).thenReturn(List.of(share));
+        when(shareRepository.findByDiagramId(diagramId, ShareStatusFilter.ALL, NOW, 0, 20))
+                .thenReturn(new SharePage(List.of(share), 1));
 
-        List<DiagramShare> result = shareService.getShares(diagramId, Caller.user(ownerId));
+        SharePage result = shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20, Caller.user(ownerId));
 
-        assertThat(result).hasSize(1);
-        assertThat(result.get(0).getShareToken()).isEqualTo("token123");
+        assertThat(result.totalElements()).isEqualTo(1);
+        assertThat(result.content()).hasSize(1);
+        assertThat(result.content().get(0).getShareToken()).isEqualTo("token123");
     }
 
     @Test
@@ -96,7 +98,8 @@ class ShareServiceTest {
     void getShares_ForbiddenForNonOwner() {
         when(diagramRepository.findById(diagramId)).thenReturn(Optional.of(sampleDiagram));
 
-        assertThatThrownBy(() -> shareService.getShares(diagramId, Caller.user(otherUserId)))
+        assertThatThrownBy(() -> shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20,
+                Caller.user(otherUserId)))
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessageContaining("Only the diagram owner");
     }
@@ -116,7 +119,8 @@ class ShareServiceTest {
     void getShares_DiagramNotFound() {
         when(diagramRepository.findById(diagramId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> shareService.getShares(diagramId, Caller.user(ownerId)))
+        assertThatThrownBy(() -> shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 20,
+                Caller.user(ownerId)))
                 .isInstanceOf(NotFoundException.class);
     }
 
@@ -359,9 +363,36 @@ class ShareServiceTest {
         DiagramShare active = new DiagramShare(UUID.randomUUID(), diagramId, "active", ShareRole.VIEW, NOW, EXPIRES_AT);
         DiagramShare legacy = new DiagramShare(UUID.randomUUID(), diagramId, "legacy", ShareRole.VIEW, NOW, null);
         when(diagramRepository.findById(diagramId)).thenReturn(Optional.of(sampleDiagram));
-        when(shareRepository.findByDiagramId(diagramId)).thenReturn(List.of(expired, active, legacy));
+        when(shareRepository.findByDiagramId(diagramId, ShareStatusFilter.ALL, NOW, 0, 20))
+                .thenReturn(new SharePage(List.of(expired, active, legacy), 3));
 
-        assertThat(shareService.getShares(diagramId, Caller.user(ownerId))).containsExactly(expired, active, legacy);
+        SharePage page = shareService.getShares(diagramId, null, 0, 20, Caller.user(ownerId));
+        assertThat(page.totalElements()).isEqualTo(3);
+        assertThat(page.content()).containsExactly(expired, active, legacy);
+    }
+
+    @Test
+    void shareStatusFilterParsesValidValuesAndRejectsUnknown() {
+        assertThat(ShareStatusFilter.from(null)).isEqualTo(ShareStatusFilter.ALL);
+        assertThat(ShareStatusFilter.from("  ")).isEqualTo(ShareStatusFilter.ALL);
+        assertThat(ShareStatusFilter.from("all")).isEqualTo(ShareStatusFilter.ALL);
+        assertThat(ShareStatusFilter.from("ACTIVE")).isEqualTo(ShareStatusFilter.ACTIVE);
+        assertThat(ShareStatusFilter.from(" Expired ")).isEqualTo(ShareStatusFilter.EXPIRED);
+        assertThatThrownBy(() -> ShareStatusFilter.from("revoked"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("status");
+    }
+
+    @Test
+    void getSharesRejectsInvalidPageAndSize() {
+        when(diagramRepository.findById(diagramId)).thenReturn(Optional.of(sampleDiagram));
+
+        assertThatThrownBy(() -> shareService.getShares(diagramId, ShareStatusFilter.ALL, -1, 20,
+                Caller.user(ownerId))).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 0,
+                Caller.user(ownerId))).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> shareService.getShares(diagramId, ShareStatusFilter.ALL, 0, 101,
+                Caller.user(ownerId))).isInstanceOf(InvalidInputException.class);
     }
 
     @Test

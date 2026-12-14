@@ -62,7 +62,7 @@ def verify(output):
             (tmp/'queue-secret.txt').write_text('a'*64,encoding='utf-8')
             env=os.environ.copy(); env['POSTGRES_REPLICATION_PASSWORD']='synthetic-replication-password'
             env['REDIS_QUEUE_PASSWORD_FILE']=str(tmp/'queue-secret.txt')
-            env.update(POSTGRES_PASSWORD='synthetic-only',JWT_SECRET='synthetic-test-secret-not-a-real-token',MONITORING_SECRET_TOKEN='synthetic-monitoring',TLS_CERT_FILE=str(tmp/'cert.pem'),TLS_KEY_FILE=str(tmp/'key.pem'))
+            env.update(MINIO_ROOT_USER='synthetic-test',MINIO_ROOT_PASSWORD='synthetic-minio-password',POSTGRES_PASSWORD='synthetic-only',JWT_SECRET='synthetic-test-secret-not-a-real-token',MONITORING_SECRET_TOKEN='synthetic-monitoring',TLS_CERT_FILE=str(tmp/'cert.pem'),TLS_KEY_FILE=str(tmp/'key.pem'))
             for tls in (False,True):
                 args=[docker,'compose','--env-file',os.devnull,'-f',str(DEPLOY/'compose.yml')]
                 if tls: args+=['-f',str(DEPLOY/'compose.tls.yml')]
