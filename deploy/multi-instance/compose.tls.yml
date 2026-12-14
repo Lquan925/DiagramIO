@@ -1,0 +1,9 @@
+# Optional: TLS terminates at Nginx; database/JWT secrets remain on backends.
+services:
+  nginx:
+    ports:
+      - '${LB_BIND_IP:-127.0.0.1}:${LB_TLS_PORT:-8443}:443'
+    volumes:
+      - './nginx-tls.conf:/etc/nginx/gatekeeper-tls/listener.conf:ro'
+      - '${TLS_CERT_FILE:?Set absolute TLS_CERT_FILE}:/etc/nginx/tls/fullchain.pem:ro'
+      - '${TLS_KEY_FILE:?Set absolute TLS_KEY_FILE}:/etc/nginx/tls/privkey.pem:ro'

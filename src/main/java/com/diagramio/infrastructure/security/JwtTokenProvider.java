@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
 public class JwtTokenProvider implements TokenIssuer {
 
     private final SecretKey key;
+    private final io.jsonwebtoken.JwtParser parser;
     private final Duration accessTokenTtl;
     private final Clock clock;
 
@@ -31,6 +32,8 @@ public class JwtTokenProvider implements TokenIssuer {
         this.key = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
         this.accessTokenTtl = Duration.ofMinutes(properties.accessTokenMinutes());
         this.clock = clock;
+        this.parser = Jwts.parser().verifyWith(key)
+                .clock(() -> Date.from(this.clock.instant())).build();
     }
 
     @Override
@@ -48,11 +51,7 @@ public class JwtTokenProvider implements TokenIssuer {
     /** Id người dùng nếu token hợp lệ (đúng chữ ký, chưa hết hạn); rỗng trong mọi trường hợp khác. */
     public Optional<UUID> parseUserId(String token) {
         try {
-            String subject = Jwts.parser()
-                    .verifyWith(key)
-                    .clock(() -> Date.from(clock.instant()))
-                    .build()
-                    .parseSignedClaims(token)
+            String subject = parser.parseSignedClaims(token)
                     .getPayload()
                     .getSubject();
             return Optional.of(UUID.fromString(subject));

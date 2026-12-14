@@ -41,6 +41,13 @@ public class DiagramAccess {
         this.diagramFinder = Objects.requireNonNull(diagramFinder, "diagramFinder must not be null");
     }
 
+    /** Dedicated lookup for operations that need ACL metadata, not diagram content.
+     * The supplied lookup must read current permissions; it must not use stale cached ACLs.
+     */
+    public static DiagramAccess usingLookup(Function<UUID, Optional<Diagram>> lookup) {
+        return new DiagramAccess(lookup);
+    }
+
     /** Đọc sơ đồ và kiểm tra quyền; trả về sơ đồ nếu được phép. */
     public Diagram require(UUID diagramId, Caller caller, Permission permission) {
         if (diagramId == null) {

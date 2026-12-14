@@ -1245,6 +1245,51 @@ paths:
       summary: Đổi mật khẩu (yêu cầu mật khẩu cũ)
       tags:
       - Users
+  /api/v1/diagrams/{id}/exports:
+    post:
+      tags: [Exports]
+      summary: Accept a durable asynchronous export job
+      description: Account and DiagramAccess VIEW required. Job, immutable snapshot and outbox commit before 202. Redis outage delays dispatch but does not lose an accepted job. Each POST creates a new job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                format: {type: string, enum: [json, svg, png], default: json}
+      responses:
+        '409':
+          description: Diagram revision changed during snapshot capture; retry the request
+        '413':
+          description: Request body exceeds configured size limit
+        '202':
+          description: Durably accepted; poll Location for status and download URL
+          headers:
+            Location:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobId, status]
+                properties:
+                  jobId: {type: string, format: uuid}
+                  status: {type: string, enum: [PENDING]}
+        '400': {description: Invalid input or unsupported format}
+        '401': {description: Account required}
+        '403': {description: No VIEW permission}
+        '404': {description: Diagram not found}
+        '429': {description: Export or user rate limit exceeded}
+        '503': {description: Async export disabled or durable store unavailable}
+
 components:
   schemas:
     ChangePasswordRequest:

@@ -74,4 +74,22 @@ class JwtTokenProviderTest {
     private static JwtTokenProvider providerAt(Instant now, String secret) {
         return new JwtTokenProvider(new JwtProperties(secret, 15, 7), Clock.fixed(now, ZoneOffset.UTC));
     }
+    @Test void sharedParserStillChecksCurrentClockAndSupportsConcurrentRequests() throws Exception {
+        var now=new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        Clock mutable=new Clock() {
+            public java.time.ZoneId getZone(){return java.time.ZoneOffset.UTC;}
+            public Clock withZone(java.time.ZoneId zone){return this;}
+            public Instant instant(){return now.get();}
+        };
+        var shared=new JwtTokenProvider(new JwtProperties(SECRET,15,7),mutable);
+        String token=shared.issueAccessToken(USER);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var tasks=new java.util.ArrayList<java.util.concurrent.Future<java.util.Optional<UUID>>>();
+            for(int i=0;i<128;i++)tasks.add(pool.submit(()->shared.parseUserId(token)));
+            for(var task:tasks)assertThat(task.get()).contains(USER.id());
+        }
+        now.set(NOW.plus(Duration.ofMinutes(16)));
+        assertThat(shared.parseUserId(token)).isEmpty();
+    }
+
 }

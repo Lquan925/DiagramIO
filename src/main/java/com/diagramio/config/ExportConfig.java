@@ -10,7 +10,10 @@ import com.diagramio.domain.export.ExportQueryService;
 import com.diagramio.domain.export.ExportRenderer;
 import com.diagramio.infrastructure.export.DiagramExportRendererAdapter;
 import com.diagramio.infrastructure.export.DisabledExportStorageAdapter;
-import com.diagramio.infrastructure.export.InMemoryExportJobRepository;
+import com.diagramio.infrastructure.export.JdbcExportJobRepository;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.diagramio.infrastructure.export.MinioExportStorageAdapter;
 import com.diagramio.infrastructure.export.MinioStorageProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -72,8 +75,9 @@ public class ExportConfig {
 
     @Bean
     @ConditionalOnMissingBean(ExportJobRepository.class)
-    public ExportJobRepository exportJobRepository(Clock clock) {
-        return new InMemoryExportJobRepository(clock);
+    public JdbcExportJobRepository exportJobRepository(DataSource dataSource,
+            @Qualifier("primaryDataSource") ObjectProvider<DataSource> primary, ObjectMapper mapper, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        return new JdbcExportJobRepository(primary.getIfAvailable(() -> dataSource),mapper,jdbc,true);
     }
 
     @Bean
@@ -91,6 +95,8 @@ public class ExportConfig {
                                                  DiagramObjectStorage objectStorage,
                                                  Clock clock,
                                                  MinioStorageProperties properties) {
-        return new ExportQueryService(exportJobRepository, diagramAccess, objectStorage, clock, properties.presignTtl());
+        DiagramAccess exportAccess=exportJobRepository instanceof JdbcExportJobRepository durable
+                ? DiagramAccess.usingLookup(durable::findAccessMetadata) : diagramAccess;
+        return new ExportQueryService(exportJobRepository, exportAccess, objectStorage, clock, properties.presignTtl());
     }
 }

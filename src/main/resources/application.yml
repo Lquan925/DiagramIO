@@ -207,6 +207,8 @@ resilience4j:
         base-config: default
       redisCache:
         base-config: default
+      redisQueue:
+        base-config: default
       minioStorage:
         base-config: default
   retry:

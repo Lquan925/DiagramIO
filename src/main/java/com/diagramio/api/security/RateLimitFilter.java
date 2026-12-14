@@ -125,7 +125,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ("PUT".equalsIgnoreCase(method) && DIAGRAM_UPDATE_PATH.matcher(uri).matches()) {
             return true;
         }
-        return "POST".equalsIgnoreCase(method) && DIAGRAM_HEAVY_POST_PATH.matcher(uri).matches();
+        return "POST".equalsIgnoreCase(method) && (DIAGRAM_HEAVY_POST_PATH.matcher(uri).matches()
+                || uri.matches("^/api/v1/diagrams/[^/]+/exports$"));
     }
 
     private String authenticatedPrincipal() {
