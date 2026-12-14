@@ -1,0 +1,7 @@
+Measured at UTC: 2026-12-14T08:51:11.366766800Z
+OS: Windows 11 10.0 amd64
+Java: 24.0.2; JVM visible processors: 18
+PostgreSQL Primary: PostgreSQL 15.20 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+PostgreSQL Replica: PostgreSQL 15.20 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+Part A config: rows=50000, payload=8192 bytes/node, samples=30, page_size=20
+Part B config: readSamples=120, concurrency=8, cache.mode=disabled, export.async.enabled=false
