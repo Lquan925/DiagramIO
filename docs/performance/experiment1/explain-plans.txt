@@ -1,0 +1,302 @@
+=== owner_offset_first | offset_with_count | diagrams ===
+Sort  (cost=709.97..710.02 rows=20 width=108) (actual time=1.090..1.092 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=137
+  ->  Nested Loop Left Join  (cost=692.37..709.54 rows=20 width=108) (actual time=1.071..1.079 rows=20 loops=1)
+        Buffers: shared hit=137
+        ->  Aggregate  (cost=691.95..691.96 rows=1 width=8) (actual time=1.057..1.057 rows=1 loops=1)
+              Buffers: shared hit=129
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.41..667.01 rows=9977 width=0) (actual time=0.022..0.708 rows=10000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=129
+        ->  Limit  (cost=0.41..17.16 rows=20 width=100) (actual time=0.012..0.018 rows=20 loops=1)
+              Buffers: shared hit=8
+              ->  Index Scan using idx_diagrams_owner_updated_id on diagrams diagrams_1  (cost=0.41..8354.57 rows=9977 width=100) (actual time=0.012..0.017 rows=20 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Buffers: shared hit=8
+Planning Time: 0.139 ms
+Execution Time: 1.159 ms
+
+=== owner_offset_first | offset_with_count | diagram_index ===
+Sort  (cost=1349.90..1349.95 rows=20 width=108) (actual time=1.190..1.191 rows=20 loops=1)
+  Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=292
+  ->  Nested Loop Left Join  (cost=1346.43..1349.47 rows=20 width=108) (actual time=1.173..1.178 rows=20 loops=1)
+        Buffers: shared hit=292
+        ->  Aggregate  (cost=1346.01..1346.02 rows=1 width=8) (actual time=1.158..1.159 rows=1 loops=1)
+              Buffers: shared hit=288
+              ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index  (cost=0.41..1320.81 rows=10080 width=0) (actual time=0.018..0.828 rows=10000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=288
+        ->  Limit  (cost=0.41..3.03 rows=20 width=100) (actual time=0.014..0.016 rows=20 loops=1)
+              Buffers: shared hit=4
+              ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index diagram_index_1  (cost=0.41..1320.81 rows=10080 width=100) (actual time=0.014..0.015 rows=20 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=4
+Planning Time: 0.159 ms
+Execution Time: 1.249 ms
+
+=== owner_offset_deep | offset_with_count | diagrams ===
+Sort  (cost=3917.05..3917.10 rows=20 width=108) (actual time=7.798..7.800 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=2053
+  ->  Nested Loop Left Join  (cost=3916.15..3916.62 rows=20 width=108) (actual time=7.779..7.784 rows=20 loops=1)
+        Buffers: shared hit=2053
+        ->  Aggregate  (cost=691.95..691.96 rows=1 width=8) (actual time=1.109..1.110 rows=1 loops=1)
+              Buffers: shared hit=129
+              ->  Index Only Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.41..667.01 rows=9977 width=0) (actual time=0.021..0.758 rows=10000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=129
+        ->  Limit  (cost=3224.19..3224.24 rows=20 width=100) (actual time=6.666..6.668 rows=20 loops=1)
+              Buffers: shared hit=1924
+              ->  Sort  (cost=3211.69..3236.63 rows=9977 width=100) (actual time=6.347..6.519 rows=5020 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: quicksort  Memory: 1791kB
+                    Buffers: shared hit=1924
+                    ->  Seq Scan on diagrams diagrams_1  (cost=0.00..2549.00 rows=9977 width=100) (actual time=0.006..3.868 rows=10000 loops=1)
+                          Filter: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                          Rows Removed by Filter: 40000
+                          Buffers: shared hit=1924
+Planning Time: 0.208 ms
+Execution Time: 7.933 ms
+
+=== owner_offset_deep | offset_with_count | diagram_index ===
+Sort  (cost=2004.86..2004.91 rows=20 width=108) (actual time=1.814..1.816 rows=20 loops=1)
+  Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=434
+  ->  Nested Loop Left Join  (cost=2001.39..2004.43 rows=20 width=108) (actual time=1.798..1.802 rows=20 loops=1)
+        Buffers: shared hit=434
+        ->  Aggregate  (cost=1346.01..1346.02 rows=1 width=8) (actual time=1.150..1.151 rows=1 loops=1)
+              Buffers: shared hit=288
+              ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index  (cost=0.41..1320.81 rows=10080 width=0) (actual time=0.013..0.818 rows=10000 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=288
+        ->  Limit  (cost=655.38..658.00 rows=20 width=100) (actual time=0.646..0.648 rows=20 loops=1)
+              Buffers: shared hit=146
+              ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index diagram_index_1  (cost=0.41..1320.81 rows=10080 width=100) (actual time=0.022..0.518 rows=5020 loops=1)
+                    Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Fetches: 0
+                    Buffers: shared hit=146
+Planning Time: 0.214 ms
+Execution Time: 1.911 ms
+
+=== owner_type_offset_first | offset_with_count | diagrams ===
+Sort  (cost=429.66..429.71 rows=20 width=108) (actual time=0.590..0.592 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=89
+  ->  Nested Loop Left Join  (cost=396.21..429.23 rows=20 width=108) (actual time=0.573..0.582 rows=20 loops=1)
+        Buffers: shared hit=89
+        ->  Aggregate  (cost=395.79..395.80 rows=1 width=8) (actual time=0.561..0.562 rows=1 loops=1)
+              Buffers: shared hit=77
+              ->  Index Only Scan using idx_diagrams_owner_type_updated_id on diagrams  (cost=0.41..383.42 rows=4950 width=0) (actual time=0.019..0.395 rows=5000 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'ERD'::text))
+                    Heap Fetches: 0
+                    Buffers: shared hit=77
+        ->  Limit  (cost=0.41..33.02 rows=20 width=100) (actual time=0.011..0.018 rows=20 loops=1)
+              Buffers: shared hit=12
+              ->  Index Scan using idx_diagrams_owner_type_updated_id on diagrams diagrams_1  (cost=0.41..8070.75 rows=4950 width=100) (actual time=0.011..0.016 rows=20 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND ((diagram_type)::text = 'ERD'::text))
+                    Buffers: shared hit=12
+Planning Time: 0.163 ms
+Execution Time: 0.643 ms
+
+=== owner_type_offset_first | offset_with_count | diagram_index ===
+Sort  (cost=717.53..717.58 rows=20 width=108) (actual time=0.701..0.703 rows=20 loops=1)
+  Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=159
+  ->  Nested Loop Left Join  (cost=713.89..717.10 rows=20 width=108) (actual time=0.688..0.692 rows=20 loops=1)
+        Buffers: shared hit=159
+        ->  Aggregate  (cost=713.48..713.49 rows=1 width=8) (actual time=0.670..0.670 rows=1 loops=1)
+              Buffers: shared hit=155
+              ->  Index Only Scan using idx_diagram_index_owner_type_updated_id on diagram_index  (cost=0.41..700.91 rows=5025 width=0) (actual time=0.017..0.500 rows=5000 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'ERD'::text))
+                    Heap Fetches: 0
+                    Buffers: shared hit=155
+        ->  Limit  (cost=0.41..3.20 rows=20 width=100) (actual time=0.017..0.019 rows=20 loops=1)
+              Buffers: shared hit=4
+              ->  Index Only Scan using idx_diagram_index_owner_type_updated_id on diagram_index diagram_index_1  (cost=0.41..700.91 rows=5025 width=100) (actual time=0.017..0.018 rows=20 loops=1)
+                    Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND (diagram_type = 'ERD'::text))
+                    Heap Fetches: 0
+                    Buffers: shared hit=4
+Planning Time: 0.153 ms
+Execution Time: 0.756 ms
+
+=== public_offset_first | offset_with_count | diagrams ===
+Sort  (cost=291.34..291.39 rows=20 width=108) (actual time=0.627..0.628 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=58
+  ->  Nested Loop Left Join  (cost=275.42..290.90 rows=20 width=108) (actual time=0.609..0.618 rows=20 loops=1)
+        Buffers: shared hit=58
+        ->  Aggregate  (cost=275.14..275.15 rows=1 width=8) (actual time=0.595..0.596 rows=1 loops=1)
+              Buffers: shared hit=47
+              ->  Index Only Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.28..262.73 rows=4963 width=0) (actual time=0.013..0.347 rows=5000 loops=1)
+                    Heap Fetches: 0
+                    Buffers: shared hit=47
+        ->  Limit  (cost=0.28..15.35 rows=20 width=100) (actual time=0.012..0.019 rows=20 loops=1)
+              Buffers: shared hit=11
+              ->  Index Scan using idx_diagrams_public_updated_id on diagrams diagrams_1  (cost=0.28..3738.85 rows=4963 width=100) (actual time=0.012..0.018 rows=20 loops=1)
+                    Buffers: shared hit=11
+Planning Time: 0.094 ms
+Execution Time: 0.668 ms
+
+=== public_offset_first | offset_with_count | diagram_index ===
+Sort  (cost=656.12..656.17 rows=20 width=108) (actual time=1.300..1.306 rows=20 loops=1)
+  Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=144
+  ->  Nested Loop Left Join  (cost=652.73..655.69 rows=20 width=108) (actual time=1.225..1.279 rows=20 loops=1)
+        Buffers: shared hit=144
+        ->  Aggregate  (cost=652.45..652.46 rows=1 width=8) (actual time=1.185..1.187 rows=1 loops=1)
+              Buffers: shared hit=141
+              ->  Index Only Scan using idx_diagram_index_public_updated_id on diagram_index  (cost=0.28..639.85 rows=5038 width=0) (actual time=0.041..0.947 rows=5000 loops=1)
+                    Heap Fetches: 0
+                    Buffers: shared hit=141
+        ->  Limit  (cost=0.28..2.82 rows=20 width=100) (actual time=0.035..0.040 rows=20 loops=1)
+              Buffers: shared hit=3
+              ->  Index Only Scan using idx_diagram_index_public_updated_id on diagram_index diagram_index_1  (cost=0.28..639.85 rows=5038 width=100) (actual time=0.035..0.038 rows=20 loops=1)
+                    Heap Fetches: 0
+                    Buffers: shared hit=3
+Planning Time: 0.309 ms
+Execution Time: 1.415 ms
+
+=== owner_title_trgm | offset_with_count | diagrams ===
+Sort  (cost=110.79..110.79 rows=1 width=108) (actual time=1.165..1.167 rows=20 loops=1)
+  Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1018
+  ->  Nested Loop Left Join  (cost=110.73..110.78 rows=1 width=108) (actual time=1.152..1.157 rows=20 loops=1)
+        Buffers: shared hit=1018
+        ->  Aggregate  (cost=55.36..55.37 rows=1 width=8) (actual time=0.573..0.574 rows=1 loops=1)
+              Buffers: shared hit=509
+              ->  Bitmap Heap Scan on diagrams  (cost=36.04..55.36 rows=1 width=0) (actual time=0.172..0.551 rows=500 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Filter: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Blocks: exact=500
+                    Buffers: shared hit=509
+                    ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.04 rows=5 width=0) (actual time=0.078..0.079 rows=500 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Buffers: shared hit=9
+        ->  Limit  (cost=55.37..55.38 rows=1 width=100) (actual time=0.576..0.578 rows=20 loops=1)
+              Buffers: shared hit=509
+              ->  Sort  (cost=55.37..55.38 rows=1 width=100) (actual time=0.576..0.577 rows=20 loops=1)
+                    Sort Key: diagrams_1.updated_at DESC, diagrams_1.id DESC
+                    Sort Method: top-N heapsort  Memory: 30kB
+                    Buffers: shared hit=509
+                    ->  Bitmap Heap Scan on diagrams diagrams_1  (cost=36.04..55.36 rows=1 width=100) (actual time=0.122..0.413 rows=500 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Filter: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                          Heap Blocks: exact=500
+                          Buffers: shared hit=509
+                          ->  Bitmap Index Scan on idx_diagrams_title_upper_trgm  (cost=0.00..36.04 rows=5 width=0) (actual time=0.089..0.089 rows=500 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                                Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.292 ms
+Execution Time: 1.249 ms
+
+=== owner_title_trgm | offset_with_count | diagram_index ===
+Sort  (cost=109.98..109.98 rows=1 width=108) (actual time=0.943..0.945 rows=20 loops=1)
+  Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=1018
+  ->  Nested Loop Left Join  (cost=109.92..109.97 rows=1 width=108) (actual time=0.929..0.934 rows=20 loops=1)
+        Buffers: shared hit=1018
+        ->  Aggregate  (cost=54.96..54.97 rows=1 width=8) (actual time=0.431..0.432 rows=1 loops=1)
+              Buffers: shared hit=509
+              ->  Bitmap Heap Scan on diagram_index  (cost=36.04..54.95 rows=1 width=0) (actual time=0.115..0.412 rows=500 loops=1)
+                    Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                    Filter: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                    Heap Blocks: exact=500
+                    Buffers: shared hit=509
+                    ->  Bitmap Index Scan on idx_diagram_index_title_upper_trgm  (cost=0.00..36.04 rows=5 width=0) (actual time=0.079..0.080 rows=500 loops=1)
+                          Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Buffers: shared hit=9
+        ->  Limit  (cost=54.96..54.97 rows=1 width=100) (actual time=0.497..0.499 rows=20 loops=1)
+              Buffers: shared hit=509
+              ->  Sort  (cost=54.96..54.97 rows=1 width=100) (actual time=0.497..0.497 rows=20 loops=1)
+                    Sort Key: diagram_index_1.updated_at DESC, diagram_index_1.id DESC
+                    Sort Method: top-N heapsort  Memory: 30kB
+                    Buffers: shared hit=509
+                    ->  Bitmap Heap Scan on diagram_index diagram_index_1  (cost=36.04..54.95 rows=1 width=100) (actual time=0.118..0.432 rows=500 loops=1)
+                          Recheck Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                          Filter: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+                          Heap Blocks: exact=500
+                          Buffers: shared hit=509
+                          ->  Bitmap Index Scan on idx_diagram_index_title_upper_trgm  (cost=0.00..36.04 rows=5 width=0) (actual time=0.085..0.085 rows=500 loops=1)
+                                Index Cond: (upper((title)::text) ~~ '%NEEDLE%'::text)
+                                Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.255 ms
+Execution Time: 1.018 ms
+
+=== owner_cursor_first | cursor_has_next | diagrams ===
+Limit  (cost=0.41..18.00 rows=21 width=100) (actual time=0.013..0.017 rows=21 loops=1)
+  Buffers: shared hit=8
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.41..8354.57 rows=9977 width=100) (actual time=0.012..0.016 rows=21 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+        Buffers: shared hit=8
+Planning Time: 0.052 ms
+Execution Time: 0.032 ms
+
+=== owner_cursor_first | cursor_has_next | diagram_index ===
+Limit  (cost=0.41..3.17 rows=21 width=100) (actual time=0.014..0.016 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index  (cost=0.41..1320.81 rows=10080 width=100) (actual time=0.013..0.015 rows=21 loops=1)
+        Index Cond: (owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid)
+        Heap Fetches: 0
+        Buffers: shared hit=4
+Planning Time: 0.055 ms
+Execution Time: 0.031 ms
+
+=== owner_cursor_deep | cursor_has_next | diagrams ===
+Limit  (cost=0.41..34.44 rows=21 width=100) (actual time=0.014..0.019 rows=21 loops=1)
+  Buffers: shared hit=8
+  ->  Index Scan using idx_diagrams_owner_updated_id on diagrams  (cost=0.41..8030.87 rows=4956 width=100) (actual time=0.014..0.017 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-01-01 08:23:21+07'::timestamp with time zone, '17570c62-4162-126a-1411-e1936f6c9a8a'::uuid)))
+        Buffers: shared hit=8
+Planning Time: 0.062 ms
+Execution Time: 0.036 ms
+
+=== owner_cursor_deep | cursor_has_next | diagram_index ===
+Limit  (cost=0.41..3.22 rows=21 width=100) (actual time=0.026..0.031 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Only Scan using idx_diagram_index_owner_updated_id on diagram_index  (cost=0.41..673.01 rows=5030 width=100) (actual time=0.026..0.028 rows=21 loops=1)
+        Index Cond: ((owner_id = '4ef5ba0c-918c-337f-adba-2ada54e3dd68'::uuid) AND (ROW(updated_at, id) < ROW('2026-01-01 08:23:21+07'::timestamp with time zone, '17570c62-4162-126a-1411-e1936f6c9a8a'::uuid)))
+        Heap Fetches: 0
+        Buffers: shared hit=4
+Planning Time: 0.098 ms
+Execution Time: 0.059 ms
+
+=== public_cursor_deep | cursor_has_next | diagrams ===
+Limit  (cost=0.28..24.34 rows=21 width=100) (actual time=0.012..0.017 rows=21 loops=1)
+  Buffers: shared hit=11
+  ->  Index Scan using idx_diagrams_public_updated_id on diagrams  (cost=0.28..2824.81 rows=2466 width=100) (actual time=0.011..0.015 rows=21 loops=1)
+        Index Cond: (ROW(updated_at, id) < ROW('2026-01-01 08:23:22+07'::timestamp with time zone, '3d383c07-f320-f736-1b6c-d95fa1cc4cb3'::uuid))
+        Buffers: shared hit=11
+Planning Time: 0.039 ms
+Execution Time: 0.034 ms
+
+=== public_cursor_deep | cursor_has_next | diagram_index ===
+Limit  (cost=0.28..3.02 rows=21 width=100) (actual time=0.015..0.020 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Only Scan using idx_diagram_index_public_updated_id on diagram_index  (cost=0.28..328.28 rows=2514 width=100) (actual time=0.015..0.018 rows=21 loops=1)
+        Index Cond: (ROW(updated_at, id) < ROW('2026-01-01 08:23:22+07'::timestamp with time zone, '3d383c07-f320-f736-1b6c-d95fa1cc4cb3'::uuid))
+        Heap Fetches: 0
+        Buffers: shared hit=4
+Planning Time: 0.041 ms
+Execution Time: 0.046 ms
+

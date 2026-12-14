@@ -1,0 +1,3 @@
+table,rows,heap_bytes,toast_bytes,index_bytes,total_bytes
+diagrams,50000,15761408,40960,19734528,35536896
+diagram_index,50000,6717440,32768,33267712,40017920
