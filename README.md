@@ -8,12 +8,12 @@ DiagramIO là backend cho ứng dụng lưu trữ, chia sẻ và khôi phục s�
 
 ## Đóng góp của từng thành viên
 
-| Thành viên | Phần việc chính | Kết quả tiêu biểu trong thử nghiệm riêng |
+| Thành viên (PDF) | Phần việc chính | Kết quả tiêu biểu trong thử nghiệm riêng |
 |---|---|---|
-| [**Lê Hồng Quân**](#lê-hồng-quân) | Tối ưu SQL, chỉ mục V6, bảng tra cứu V8, tách đọc và ghi theo CQRS | Trang đầu 20 sơ đồ dùng **4 → 1 câu SQL**. Trung vị JDBC giảm **6,802 → 1,357 ms**. |
-| [**Trần Đức Mạnh**](#trần-đức-mạnh) | Liên kết chia sẻ, cache Caffeine và Redis, dựng tệp và tải từ MinIO | Hai instance đọc 100 lượt xen 3 lần ghi, số câu SQL giảm **143 → 9**. |
-| [**Nguyễn Thùy Trang**](#nguyễn-thùy-trang) | Lịch sử phiên bản, khôi phục, Gzip, Nginx, hàng đợi và worker xuất tệp | Khi trả đủ 500 mục lịch sử cho 100 người dùng, p95 giảm **58.576,76 → 846,06 ms**. |
-| [**Phạm Tuấn Phong**](#phạm-tuấn-phong) | Giới hạn tải, cô lập tài nguyên, xử lý sự cố và giám sát | Khi có 20 luồng đăng nhập liên tục, thông lượng đọc tăng **72,89 → 199,84 RPS**. |
+| [**Lê Hồng Quân**](output/pdf/Le-Hong-Quan-DiagramIO-v2.pdf)<br>[Xem đóng góp](#lê-hồng-quân) | Tối ưu SQL, chỉ mục V6, bảng tra cứu V8, tách đọc và ghi theo CQRS | Trang đầu 20 sơ đồ dùng **4 → 1 câu SQL**. Trung vị JDBC giảm **6,802 → 1,357 ms**. |
+| [**Trần Đức Mạnh**](output/pdf/bao-cao-chuan-tran-duc-manh%20%281%29.pdf)<br>[Xem đóng góp](#trần-đức-mạnh) | Liên kết chia sẻ, cache Caffeine và Redis, dựng tệp và tải từ MinIO | Hai instance đọc 100 lượt xen 3 lần ghi, số câu SQL giảm **143 → 9**. |
+| [**Nguyễn Thùy Trang**](output/pdf/00_Bao_cao_tong_hop_Trang.pdf)<br>[Xem đóng góp](#nguyễn-thùy-trang) | Lịch sử phiên bản, khôi phục, Gzip, Nginx, hàng đợi và worker xuất tệp | Khi trả đủ 500 mục lịch sử cho 100 người dùng, p95 giảm **58.576,76 → 846,06 ms**. |
+| [**Phạm Tuấn Phong**](output/pdf/Bao-cao-Tong-hop-TuanPhong-Kaggle.pdf)<br>[Xem đóng góp](#phạm-tuấn-phong) | Giới hạn tải, cô lập tài nguyên, xử lý sự cố và giám sát | Khi có 20 luồng đăng nhập liên tục, thông lượng đọc tăng **72,89 → 199,84 RPS**. |
 
 ## Kết quả kiểm tải
 
@@ -122,7 +122,7 @@ Trong phép đo riêng kéo dài 5 giây với 10 người dùng và 5.000 sơ �
 
 Trong lần kiểm tải chung, HikariCP ghi nhận **66.236 lượt dùng kết nối Replica và 384 lượt dùng Primary** trên riêng `backend-query`. Replica chiếm **99,42%** số lượt dùng kết nối ở nhánh này.
 
-Báo cáo Quân, tr. 2 · SQL và cursor · Tr. 3–5 · V8 và CQRS · [Mã truy vấn](src/main/java/com/diagramio/infrastructure/diagram/DiagramQueryRepositoryAdapter.java) · [Định tuyến đọc](src/main/java/com/diagramio/infrastructure/datasource/ReadConsistencyFilter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+[Báo cáo Quân, tr. 2 · SQL và cursor](output/pdf/Le-Hong-Quan-DiagramIO-v2.pdf#page=2) · [Tr. 3–5 · V8 và CQRS](output/pdf/Le-Hong-Quan-DiagramIO-v2.pdf#page=3) · [Mã truy vấn](src/main/java/com/diagramio/infrastructure/diagram/DiagramQueryRepositoryAdapter.java) · [Định tuyến đọc](src/main/java/com/diagramio/infrastructure/datasource/ReadConsistencyFilter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
 
 ### Trần Đức Mạnh
 
@@ -147,7 +147,7 @@ Trong 40 lượt tải tuần tự, lượng dữ liệu phản hồi qua Spring
 
 Trong kiểm thử tích hợp trên `e0e7dfc`, Mạnh gọi thành công **25/25 thao tác OpenAPI** ít nhất một lần. Cả **81/81 phản hồi** trả đúng mã HTTP dự kiến, bao gồm các trường hợp từ chối truy cập. Mạnh cũng tải và kiểm tra 6 tệp thật từ MinIO qua hai cách cấp URL.
 
-Báo cáo Mạnh, tr. 2–3 · Chia sẻ và cache · Tr. 4–5 · MinIO và kiểm thử · [Đồng bộ Redis](src/main/java/com/diagramio/infrastructure/cache/RedisCacheBackplane.java) · [Bộ dựng tệp](src/main/java/com/diagramio/infrastructure/export/DiagramExportRendererAdapter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+[Báo cáo Mạnh, tr. 2–3 · Chia sẻ và cache](output/pdf/bao-cao-chuan-tran-duc-manh%20%281%29.pdf#page=2) · [Tr. 4–5 · MinIO và kiểm thử](output/pdf/bao-cao-chuan-tran-duc-manh%20%281%29.pdf#page=4) · [Đồng bộ Redis](src/main/java/com/diagramio/infrastructure/cache/RedisCacheBackplane.java) · [Bộ dựng tệp](src/main/java/com/diagramio/infrastructure/export/DiagramExportRendererAdapter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
 
 ### Nguyễn Thùy Trang
 
@@ -189,7 +189,7 @@ Phép đo cục bộ so sánh **hai bản đã có chức năng xuất tệp**, 
 
 Lợi ích lưu trữ đến từ việc dùng **1 bản chụp thay cho 100** khi các tác vụ cùng phiên bản. Trong thử nghiệm ngắt Redis Queue, API vẫn nhận yêu cầu và worker hoàn tất sau khi hàng đợi hoạt động trở lại.
 
-Báo cáo Trang, tr. 2–4 · Lịch sử và Gzip · Tr. 5–6 · Nginx và hàng đợi · Tr. 7–9 · Xuất tệp · [Cấu hình Nginx](deploy/multi-instance/nginx.conf) · [Worker](src/main/java/com/diagramio/infrastructure/export/AsyncExportRuntime.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+[Báo cáo Trang, tr. 2–4 · Lịch sử và Gzip](output/pdf/00_Bao_cao_tong_hop_Trang.pdf#page=2) · [Tr. 5–6 · Nginx và hàng đợi](output/pdf/00_Bao_cao_tong_hop_Trang.pdf#page=5) · [Tr. 7–9 · Xuất tệp](output/pdf/00_Bao_cao_tong_hop_Trang.pdf#page=7) · [Cấu hình Nginx](deploy/multi-instance/nginx.conf) · [Worker](src/main/java/com/diagramio/infrastructure/export/AsyncExportRuntime.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
 
 ### Phạm Tuấn Phong
 
@@ -214,18 +214,18 @@ Phong tách kiểm tra tiến trình và trạng thái sẵn sàng, lưu kết q
 
 Khi Phong thử ngắt MinIO trong cụm tích hợp, hệ thống mở mạch bảo vệ và tác vụ xuất hoàn tất sau khi MinIO hoạt động trở lại. Trong bài thử riêng với 20 tác vụ xuất JSON, cả **20/20** yêu cầu nhận `202` và hoàn tất sau **21,62 giây**. Kịch bản này dùng dữ liệu và cấu hình khác với phép đo 100 tác vụ của Trang.
 
-Báo cáo Phong, tr. 2–3 · Giới hạn tải · Tr. 4–5 · Thử sự cố và giám sát · [Bộ giới hạn](src/main/java/com/diagramio/api/security/RateLimitFilter.java) · [Kiểm thử chịu lỗi](src/test/java/com/diagramio/infrastructure/resilience/ResilienceCircuitBreakerAndRetryTest.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+[Báo cáo Phong, tr. 2–3 · Giới hạn tải](output/pdf/Bao-cao-Tong-hop-TuanPhong-Kaggle.pdf#page=2) · [Tr. 4–5 · Thử sự cố và giám sát](output/pdf/Bao-cao-Tong-hop-TuanPhong-Kaggle.pdf#page=4) · [Bộ giới hạn](src/main/java/com/diagramio/api/security/RateLimitFilter.java) · [Kiểm thử chịu lỗi](src/test/java/com/diagramio/infrastructure/resilience/ResilienceCircuitBreakerAndRetryTest.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
 
 ## Nguồn đối chiếu
 
-Các số trang dưới đây tương ứng với bốn báo cáo cá nhân trong bộ tài liệu của nhóm. Bản xem thử này chỉ gồm README.
+Chọn tên thành viên để mở báo cáo PDF tương ứng. Cột bên phải ghi số trang của từng nội dung.
 
 | Thành viên | Nội dung và vị trí trong báo cáo |
 |---|---|
-| Lê Hồng Quân | Tr. 1–2 · Truy vấn danh sách, V6 và cursor. Tr. 3–5 · `diagram_index`, CQRS, Primary/Replica và chi phí lưu trữ. |
-| Trần Đức Mạnh | Tr. 2–3 · Chia sẻ, Caffeine và Redis. Tr. 4–5 · Dựng tệp, MinIO, Valet Key và kiểm thử tích hợp. |
-| Nguyễn Thùy Trang | Tr. 2–4 · Lịch sử, Gzip và khôi phục. Tr. 5–9 · Gateway, Redis Streams, worker và đối chứng 100 tác vụ xuất. |
-| Phạm Tuấn Phong | Tr. 2–4 · Điều tiết tải, cô lập tài nguyên và thử sự cố. Tr. 5 · Kiểm tra cụm triển khai và giám sát. |
+| [Lê Hồng Quân](output/pdf/Le-Hong-Quan-DiagramIO-v2.pdf) | Tr. 1–2 · Truy vấn danh sách, V6 và cursor. Tr. 3–5 · `diagram_index`, CQRS, Primary/Replica và chi phí lưu trữ. |
+| [Trần Đức Mạnh](output/pdf/bao-cao-chuan-tran-duc-manh%20%281%29.pdf) | Tr. 2–3 · Chia sẻ, Caffeine và Redis. Tr. 4–5 · Dựng tệp, MinIO, Valet Key và kiểm thử tích hợp. |
+| [Nguyễn Thùy Trang](output/pdf/00_Bao_cao_tong_hop_Trang.pdf) | Tr. 2–4 · Lịch sử, Gzip và khôi phục. Tr. 5–9 · Gateway, Redis Streams, worker và đối chứng 100 tác vụ xuất. |
+| [Phạm Tuấn Phong](output/pdf/Bao-cao-Tong-hop-TuanPhong-Kaggle.pdf) | Tr. 2–4 · Điều tiết tải, cô lập tài nguyên và thử sự cố. Tr. 5 · Kiểm tra cụm triển khai và giám sát. |
 
 **Chạy lại kiểm tải.** Mở `Kiểm tải.ipynb` trên Kaggle, bật Internet và chọn Accelerator **None**. Đặt `BASELINE_REF = "35503aa"` và `CURRENT_REF = "e0e7dfc"` để cố định hai bản đã đo vì notebook mặc định lấy `main`. Chọn **Run All**. Mục 6 hiển thị bảng và biểu đồ, mục 7 đóng gói kết quả để tải về.
 
