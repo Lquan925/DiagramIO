@@ -1,416 +1,244 @@
-# DiagramIO
+# DiagramIO · Cải tiến kiến trúc và kết quả kiểm tải
 
-DiagramIO là backend REST API (JSON) cho một web vẽ sơ đồ UML và ERD trực tuyến: quản lý tài khoản, lưu trữ sơ đồ, lịch sử phiên bản và chia sẻ sơ đồ qua link. Đây là bài tập lớn môn Kiến trúc phần mềm, pha 1. Bản này là baseline, ưu tiên chạy đúng và đơn giản; hiệu năng được đo trên Kaggle CPU để làm mốc so sánh cho pha 2.
+DiagramIO là backend cho ứng dụng lưu trữ, chia sẻ và khôi phục sơ đồ UML/ERD. Ở pha 2, nhóm giảm lượng dữ liệu phải đọc, tách xử lý đọc và ghi, bổ sung xuất tệp bất đồng bộ và bảo vệ các API khi một dịch vụ gặp sự cố.
 
-| Thành viên        | Phụ trách                                                         |
-| ------------------- | ------------------------------------------------------------------- |
-| Lê Hồng Quân     | Truy vấn danh sách sơ đồ và database                         |
-| Phạm Tuấn Phong   | Xác thực, bảo mật và giám sát                                |
-| Nguyễn Thùy Trang | Dữ liệu JSON, lịch sử phiên bản và môi trường triển khai |
-| Trần Đức Mạnh   | Cache và chia sẻ sơ đồ                                         |
+**Với 400 người dùng đồng thời, bản cải tiến xử lý 590,82 yêu cầu/giây, gấp 2,18 lần bản gốc.** Độ trễ p95 giảm từ 2.600 xuống 1.800 ms. Trong sáu mức đã thử, mức cao nhất đạt tiêu chí về độ trễ và tỷ lệ lỗi tăng từ **200 lên 400 người dùng**.
 
-## 1. Bài toán và phạm vi
+[Thành viên](#đóng-góp-của-từng-thành-viên) · [Kiểm tải](#kết-quả-kiểm-tải) · [Kết quả từng người](#các-cải-tiến-và-kết-quả-đo-riêng) · [Báo cáo nhóm](#nguồn-đối-chiếu) · [Chạy thử](#chạy-thử) · [OpenAPI](docs/openapi.yaml)
 
-Sinh viên công nghệ thường xuyên vẽ sơ đồ UML và ERD khi làm đồ án. Mỗi bản vẽ có cấu trúc riêng, cần lưu lại lịch sử chỉnh sửa và chia sẻ cho người khác xem hoặc cùng sửa. Hệ thống có hai loại người dùng:
+## Đóng góp của từng thành viên
 
-- **Khách (chưa đăng nhập):** xem sơ đồ công khai; xem hoặc sửa sơ đồ qua link chia sẻ, tùy quyền của link.
-- **Người dùng đã đăng nhập:** tạo, sửa, xóa sơ đồ của mình; lưu và khôi phục phiên bản; tạo và quản lý link chia sẻ.
-
-Bốn đối tượng chính là User (tài khoản), Diagram (tên, loại UML/ERD, dữ liệu JSON gồm `nodes` và `edges`, trạng thái công khai, chủ sở hữu, `version`), Diagram Version (bản chụp cố định của dữ liệu sơ đồ kèm ghi chú) và Diagram Share (link chia sẻ bằng token với quyền `view` hoặc `edit`).
-
-Pha 1 làm: đăng ký, đăng nhập bằng JWT; quản lý sơ đồ; lịch sử phiên bản và khôi phục; chia sẻ công khai và qua link; chống ghi đè bằng optimistic locking; tài liệu OpenAPI; đóng gói Docker.
-
-Pha 1 không làm: giao diện frontend và canvas; cộng tác thời gian thực (WebSocket, CRDT); đăng nhập qua bên thứ ba; khôi phục mật khẩu qua email; xuất file PNG/SVG/PDF; mẫu sơ đồ.
-
-## 2. Công nghệ
-
-| Thành phần          | Lựa chọn                                              |
-| --------------------- | ------------------------------------------------------- |
-| Ngôn ngữ, framework | Java 21, Spring Boot 3.4 (Web, Validation, Security)    |
-| CSDL                  | PostgreSQL 15, Spring Data JPA, Flyway quản lý schema |
-| Xác thực            | JWT (jjwt), BCrypt, refresh token lưu dạng SHA-256    |
-| Tài liệu API        | springdoc-openapi (Swagger UI)                          |
-| Đóng gói           | Docker, Docker Compose                                  |
-| Kiểm thử            | JUnit 5, Mockito, MockMvc, Testcontainers, ArchUnit     |
-
-## 3. Kiến trúc
-
-Ứng dụng chia thành ba tầng. Phụ thuộc chỉ đi theo một chiều: tầng API và tầng truy cập dữ liệu đều phụ thuộc vào tầng nghiệp vụ, còn tầng nghiệp vụ không phụ thuộc vào ai.
-
-| Tầng               | Package            | Vai trò                                                                                                       | Được dùng                    |
-| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| API                 | `api`            | Controller, DTO, kiểm tra đầu vào, `GlobalExceptionHandler` đổi ngoại lệ nghiệp vụ thành mã HTTP | Spring Web                       |
-| Nghiệp vụ         | `domain`         | Model, service, interface repository, ngoại lệ nghiệp vụ, luật phân quyền                               | Chỉ Java thuần                 |
-| Truy cập dữ liệu | `infrastructure` | Entity JPA, Spring Data repository, adapter cài đặt interface của domain, BCrypt, JWT, filter xác thực   | Spring Data JPA, Spring Security |
-| Lắp ghép          | `config`         | Tạo service của domain bằng `@Bean`, cấu hình bảo mật và OpenAPI                                     | Spring                           |
-
-Tầng nghiệp vụ không import Spring, JPA hay Servlet (không có `@Service`, `@Entity`, `@Transactional`). Quy tắc này được `ArchitectureTest` (ArchUnit) kiểm tra mỗi lần chạy test.
-
-Trong mỗi tầng, code được chia theo tính năng:
-
-```
-src/main/java/com/diagramio/
-├── api/             auth, user, diagram, version, share (mỗi phần có controller và dto/), dto/ dùng chung
-├── domain/          auth, user, diagram, version, share, access (Caller, ShareRole), exception
-├── infrastructure/  auth, user, diagram, version, share (entity, JpaRepository, RepositoryAdapter), security
-└── config/          AuthConfig, DiagramConfig, DiagramVersionConfig, ShareConfig, SecurityConfig, OpenApiConfig
-src/main/resources/db/migration/   V1__create_tables.sql, V2__seed_sample_user.sql, V3__create_refresh_tokens.sql
-```
-
-Một số điểm thiết kế chính:
-
-- Xác thực nằm trong hai filter thay vì lặp lại ở từng endpoint. Filter JWT đọc `Authorization: Bearer <token>`, filter thứ hai đọc `X-Share-Token` của link chia sẻ. Hai filter không tự chặn request; việc trả 401 do `SecurityConfig` quyết định.
-- Thông tin người gọi được gom vào `Caller` (người dùng đăng nhập và/hoặc link chia sẻ). Mọi luật quyền nằm trong `Caller` với bốn hàm `canView`, `canViewHistory`, `canEdit`, `canManage`, nên service không cần biết người gọi đến bằng cách nào. Controller không tự đọc thông tin xác thực mà nhận sẵn tham số `Caller` (khách nếu không đăng nhập, không có link) hoặc `@CurrentUser UUID` (endpoint cần tài khoản, thiếu thì 401).
-- Transaction được truyền vào domain qua interface `TransactionRunner`; tầng infrastructure cài đặt bằng `TransactionTemplate`. Nhờ vậy service vẫn là Java thuần mà vẫn bọc được nhiều bước trong một transaction (làm mới token, lưu và khôi phục phiên bản). Khi nào cần transaction được ghi thành quy tắc trong `AGENTS.md`.
-- Quyền trên sơ đồ được kiểm tra ở một chỗ: `DiagramAccess.require(id, caller, Permission)` trả 404, 401 hoặc 403 thống nhất cho mọi module.
-- Dữ liệu sơ đồ là kiểu `DiagramData` (kiểm tra cấu trúc và 2 MB khi tạo từ request), loại sơ đồ là enum `DiagramType`. `Diagram` tách metadata (`updateMetadata`) khỏi nội dung (`replaceContent`); mọi thay đổi nội dung, kể cả khôi phục phiên bản, đi qua `replaceContent`. Đây là chỗ nối cho pha 2 (sửa theo thao tác, sự kiện, cache).
-- Chống ghi đè khi nhiều người cùng sửa bằng optimistic locking (`@Version`). Lưu và khôi phục phiên bản khóa dòng sơ đồ (`SELECT ... FOR UPDATE`) để các yêu cầu đồng thời xếp hàng.
-- Schema CSDL do Flyway quản lý, Hibernate chỉ kiểm tra schema khớp với entity (`ddl-auto: validate`). CSDL gồm năm bảng: `users`, `refresh_tokens`, `diagrams`, `diagram_versions`, `diagram_shares`.
-
-## 4. Đặc tả API
-
-Mọi endpoint có tiền tố `/api/v1`. Đặc tả đầy đủ (request, response, mã lỗi) nằm trong [docs/openapi.yaml](docs/openapi.yaml); khi app đang chạy có thể xem và gọi thử trên Swagger UI tại `http://localhost:8080/swagger-ui.html`. Các luồng xử lý phức tạp được vẽ trong [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md).
-
-| Nhóm       | Method | Endpoint                                         | Mô tả                                                          | Quyền                                    |
-| ----------- | ------ | ------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------------- |
-| Xác thực  | POST   | `/auth/register`                               | Đăng ký tài khoản                                           | Công khai                                |
-|             | POST   | `/auth/login`                                  | Đăng nhập, nhận access token và refresh token               | Công khai                                |
-|             | POST   | `/auth/refresh-token`                          | Đổi refresh token lấy cặp token mới                         | Công khai                                |
-|             | POST   | `/auth/logout`                                 | Thu hồi refresh token                                           | Đăng nhập                              |
-|             | GET    | `/users/me`                                    | Thông tin cá nhân                                             | Đăng nhập                              |
-|             | PATCH  | `/users/me/password`                           | Đổi mật khẩu và thu hồi toàn bộ refresh token, cần mật khẩu cũ | Đăng nhập                              |
-| Sơ đồ    | GET    | `/diagrams`                                    | Sơ đồ của tôi: lọc theo loại, tìm theo tên, phân trang | Đăng nhập                              |
-|             | POST   | `/diagrams`                                    | Tạo sơ đồ mới                                               | Đăng nhập                              |
-|             | GET    | `/diagrams/public`                             | Danh sách sơ đồ công khai                                   | Công khai                                |
-|             | GET    | `/diagrams/{id}`                               | Chi tiết sơ đồ kèm dữ liệu                                | Sơ đồ công khai, chủ, hoặc có link |
-|             | PUT    | `/diagrams/{id}`                               | Cập nhật sơ đồ, kèm `version`                            | Chủ hoặc link edit                      |
-|             | DELETE | `/diagrams/{id}`                               | Xóa sơ đồ                                                    | Chủ                                      |
-| Phiên bản | GET    | `/diagrams/{id}/versions`                      | Danh sách phiên bản, mới nhất trước                       | Chủ hoặc có link                       |
-|             | POST   | `/diagrams/{id}/versions`                      | Lưu phiên bản mới kèm ghi chú                              | Chủ hoặc link edit                      |
-|             | GET    | `/diagrams/{id}/versions/{version_id}`         | Chi tiết một phiên bản                                       | Chủ hoặc có link                       |
-|             | POST   | `/diagrams/{id}/versions/{version_id}/restore` | Khôi phục về phiên bản đã chọn                           | Chủ hoặc link edit                      |
-| Chia sẻ    | GET    | `/diagrams/{id}/shares`                        | Danh sách link chia sẻ                                         | Chủ                                      |
-|             | POST   | `/diagrams/{id}/shares`                        | Tạo link quyền `view` hoặc `edit`                         | Chủ                                      |
-|             | PATCH  | `/diagrams/{id}/shares/{share_id}`             | Đổi quyền của link                                           | Chủ                                      |
-|             | DELETE | `/diagrams/{id}/shares/{share_id}`             | Thu hồi link                                                    | Chủ                                      |
-|             | GET    | `/shares/{token}`                              | Mở link chia sẻ: trả sơ đồ và quyền                      | Công khai                                |
-| Hệ thống  | GET    | `/health`                                      | Trạng thái dịch vụ và kết nối CSDL                        | Công khai                                |
-
-Có hai cách xác thực. Người dùng đăng nhập gửi `Authorization: Bearer <accessToken>`. Người cầm link chia sẻ gửi `X-Share-Token: <shareToken>` khi gọi các endpoint `/diagrams/{id}...`, không cần đăng nhập. Gửi cả hai thì được gộp quyền.
-
-Các quy tắc nghiệp vụ chính:
-
-- Mật khẩu băm bằng BCrypt. Access token có hạn 15 phút. Refresh token có hạn 7 ngày, chỉ dùng được một lần và DB chỉ lưu bản băm. Sai email hay sai mật khẩu đều trả cùng một thông báo.
-- Sơ đồ mới luôn ở chế độ riêng tư, dữ liệu khởi tạo là `{"nodes": [], "edges": []}`, loại chỉ nhận `UML` hoặc `ERD`.
-- Khi cập nhật, client gửi `version` đang thấy. Lệch với CSDL thì trả 409 và dữ liệu giữ nguyên; khớp thì `version` tăng thêm 1. Trường `data` phải là object có mảng `nodes` và `edges`, tối đa 2 MB. Chỉ chủ được đổi `isPublic`.
-- Phiên bản đã lưu không sửa được. Khi khôi phục, hệ thống tự lưu một phiên bản sao lưu trạng thái hiện tại rồi mới chép dữ liệu cũ vào, cả hai bước trong một transaction.
-- Chỉ chủ quản lý được link chia sẻ. Link `view` cho xem sơ đồ và lịch sử; link `edit` cho sửa thêm sơ đồ, lưu và khôi phục phiên bản. Link bị thu hồi thì mất hiệu lực ngay, mở lại nhận 404.
-
-### Thu hồi refresh token khi đổi mật khẩu
-
-`PATCH /api/v1/users/me/password` vẫn nhận `currentPassword`, `newPassword` và trả `204` khi thành công. Trong cùng một transaction, hệ thống lưu password hash mới và đánh dấu thu hồi mọi refresh token còn hoạt động của tài khoản, trên tất cả phiên đăng nhập và token family. Refresh token cũ, bao gồm token mới nhất sau rotation, trả `401` khi gọi `/api/v1/auth/refresh-token`. Người dùng có thể đăng nhập bằng mật khẩu mới để nhận cặp token mới; refresh token của tài khoản khác không bị ảnh hưởng.
-
-Nếu mật khẩu cũ sai hoặc request không hợp lệ, mật khẩu và refresh token được giữ nguyên. Nếu lưu mật khẩu hoặc thu hồi token gặp lỗi, transaction rollback cả hai thay đổi. Access JWT đã cấp vẫn có hiệu lực đến khi hết hạn; đổi mật khẩu không vô hiệu hóa ngay access token đang có.
-
-Đăng nhập, refresh và đổi mật khẩu đồng bộ bằng khóa dòng người dùng; refresh lấy khóa người dùng trước khóa token. Nhờ đó, token được cấp bởi thao tác chạy trước lần đổi mật khẩu sẽ bị thu hồi, còn thao tác chạy sau phải dùng trạng thái xác thực mới. Không cần migration mới: bảng `refresh_tokens` đã có cột `revoked`, `revoked_at` và index `idx_refresh_tokens_user` trên `user_id`.
-
-Kiểm thử riêng tính năng (JDK 21, Docker đang chạy để thực thi cả PostgreSQL integration và E2E):
-
-```shell
-./mvnw "-Dtest=UserServiceTest,AuthServiceTest,UserControllerTest,AuthControllerTest,PasswordChangeIntegrationTest,UserE2eTest,ArchitectureTest" test
-```
-
-`PasswordChangeIntegrationTest` kiểm tra thu hồi nhiều phiên, giữ nguyên token người khác, rollback khi lỗi, API thành công/thất bại và tranh chấp với login/refresh. Có thể cấp PostgreSQL riêng cho test này qua `-Ddiagramio.test.jdbc-url`, `-Ddiagramio.test.jdbc-username`, `-Ddiagramio.test.jdbc-password`; test dùng schema ngẫu nhiên rồi xóa schema đó khi kết thúc. Bộ E2E vẫn cần Docker.
-
-Mọi lỗi trả cùng một khung JSON:
-
-```json
-{ "timestamp": "2026-10-28T07:30:00Z", "status": 409, "error": "Conflict",
-  "message": "Diagram version conflict: requested 1, current 2", "path": "/api/v1/diagrams/..." }
-```
-
-| Mã | Khi nào                                                                                                                                                                                                                                                                                                                                      |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400 | Thiếu trường, sai định dạng, `title` dài hơn 255 ký tự, `data` sai cấu trúc hoặc quá 2 MB, `size` lớn hơn 100, mật khẩu cũ sai                                                                                                                                                                                       |
-| 401 | Chưa xác thực, token sai hoặc hết hạn, sai email hoặc mật khẩu; chỉ cầm `X-Share-Token` khi gọi endpoint cần tài khoản (`/users/me`, đăng xuất, sơ đồ của tôi, quản lý link); bị từ chối trên một sơ đồ khi không có tài khoản lẫn link của sơ đồ đó (ví dụ khách mở sơ đồ riêng tư) |
-| 403 | Đã biết người gọi (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
-| 404 | Không tìm thấy sơ đồ, phiên bản, link, đường dẫn; token chia sẻ đã bị thu hồi hoặc hết hạn |
-| 405 | Sai method HTTP (header `Allow` liệt kê method hợp lệ) |
-| 409 | Lệch `version` khi cập nhật hoặc lưu phiên bản; email hay username đã tồn tại |
-| 415 | Sai `Content-Type` (API nhận `application/json`) |
-| 429 | Gửi quá số lượng request cho phép trong một khoảng thời gian (Rate Limit) trên các endpoint xác thực (`/auth/login`, `/auth/register`, `/auth/refresh-token`) |
-| 503 | `/health` khi mất kết nối CSDL |
-
-## 5. Cách chạy
-
-Chỉ cần Docker để chạy toàn bộ hệ thống. Muốn chạy app từ IDE hoặc chạy test thì cần thêm JDK 21.
-
-Chạy toàn bộ bằng Docker:
-
-```bash
-cp .env.example .env            # đổi mật khẩu, JWT_SECRET, cổng nếu cần
-docker compose up -d --build    # build image app, chạy PostgreSQL và app
-```
-
-App chạy ở `http://localhost:8080` (đổi bằng `APP_PORT`). Flyway tự tạo bảng và tài khoản mẫu `uet@gmail.com` / `uet123456` ở lần chạy đầu. Container app có healthcheck gọi `/api/v1/health`.
-
-Chạy app từ IDE khi đang phát triển: chạy riêng CSDL bằng `docker compose up -d postgres`, rồi chạy `DiagramioApplication` (hoặc `./mvnw spring-boot:run`). App tự đọc file `.env`, nên `SPRING_DATASOURCE_URL` phải trỏ đúng cổng `POSTGRES_PORT`. Hai cách chạy dùng chung cổng 8080, không chạy cùng lúc.
-
-| Biến trong `.env`                                      | Ý nghĩa                                                                           |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Tài khoản và tên CSDL; mật khẩu chỉ có tác dụng ở lần đầu tạo volume |
-| `POSTGRES_PORT`, `APP_PORT`                           | Cổng mở ra máy cho CSDL và app                                                  |
-| `SPRING_DATASOURCE_*`                                   | Kết nối CSDL khi chạy app từ IDE                                                |
-| `JWT_SECRET`                                            | Khóa ký JWT, ít nhất 32 ký tự; bắt buộc đổi khi triển khai thật         |
-
-Thử nhanh bằng `curl`:
-
-```bash
-TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login -H "Content-Type: application/json" \
-  -d '{"email":"uet@gmail.com","password":"uet123456"}' | jq -r .accessToken)
-curl -s -X POST localhost:8080/api/v1/diagrams -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" -d '{"title":"Shop ERD","diagramType":"ERD"}'
-```
-
-Một số việc thường làm khác:
-
-- Chạy test: `./mvnw test` (cần Docker đang chạy). Có ba nhóm test:
-  - Unit test và test controller (MockMvc): chạy được ở mọi máy.
-  - Test CSDL trong `infrastructure` (Testcontainers): không có Docker thì tự bỏ qua.
-  - Test E2E hộp đen trong `src/test/java/com/diagramio/e2e`: khởi động cả app trên cổng ngẫu nhiên với PostgreSQL thật và chỉ gọi API qua HTTP, kiểm tra mọi endpoint với từng vai trò (chủ, link edit, link view, người khác, khách). Nhóm này cố ý báo lỗi khi không có Docker để không "xanh giả". Chạy riêng: `./mvnw test -Dtest='com.diagramio.e2e.**'`; bỏ qua: `./mvnw test -Dtest='!com.diagramio.e2e.**'`.
-  - Dùng JDK mới hơn 21 (ví dụ 25) thì thêm `-DargLine="-Dnet.bytebuddy.experimental=true"` để Mockito chạy được.
-- Xuất lại đặc tả API sau khi đổi endpoint (app đang chạy): `curl -o docs/openapi.yaml http://localhost:8080/v3/api-docs.yaml`. Khóa được sắp xếp cố định và server là URL tương đối, nên file chỉ thay đổi khi API thay đổi; diff khác rỗng nghĩa là phải commit lại file này.
-- Thay đổi CSDL: thêm file migration mới dạng `V<số>__mo_ta.sql` (hai dấu gạch dưới) trong `src/main/resources/db/migration`, không sửa các file đã có.
-
-### Link chia sẻ có thời hạn
-
-`POST /api/v1/diagrams/{id}/shares` nhận thêm `expiresAt` dạng ISO-8601 UTC. Bỏ qua hoặc gửi `null` thì link mới hết hạn sau `SHARING_DEFAULT_LINK_TTL` (mặc định `7d`); thời điểm chỉ định phải lớn hơn thời gian hiện tại. Response tạo, liệt kê và đổi quyền trả thêm `expiresAt`.
-
-`GET /api/v1/diagrams/{id}/shares` trả `PageResponse<ShareResponse>` (sắp xếp `created_at DESC, id DESC`), hỗ trợ `status=all|active|expired` (mặc định `all`), `page` (từ `0`), `size` (`1..100`, mặc định `20`). Link cũ `expires_at = NULL` thuộc nhóm `active`.
-
-Migration V4 giữ `expires_at = NULL` cho link cũ: các link này tiếp tục không hết hạn để tránh làm hỏng liên kết đã phát hành. Đổi quyền không gia hạn link. Chủ sở hữu vẫn xem và thu hồi được link hết hạn. Tại `now >= expiresAt`, URL chia sẻ trả 404; header `X-Share-Token` không còn cấp quyền, nhưng quyền độc lập từ JWT hoặc sơ đồ công khai vẫn được giữ.
-
-### Cache đọc một instance
-
-Cache Caffeine nằm ở tầng infrastructure, không cache response hay kết quả quyết định quyền. Mỗi request vẫn kiểm tra quyền. Chỉ cache lần đọc thành công theo ID/token, không cache danh sách hoặc kết quả không tồn tại.
-
-| Biến cấu hình | Mặc định | Ý nghĩa |
+| Thành viên | Phần việc chính | Kết quả tiêu biểu trong thử nghiệm riêng |
 |---|---|---|
-| `CACHE_MODE` | `disabled` | `local` cho **1 instance**; `redis` để đồng bộ L2 + Pub/Sub invalidation khi chạy **nhiều instance**; `disabled` để tắt |
-| `CACHE_DIAGRAM_MAX_WEIGHT_BYTES` | `67108864` | 64 MiB trọng số ước lượng: 512 byte metadata + 2 byte mỗi ký tự JSON/tên, không phải giới hạn toàn bộ JVM heap |
-| `CACHE_DIAGRAM_TTL` | `60s` | Thời gian tối đa giữ sơ đồ từ lúc nạp, không kéo dài khi đọc |
-| `CACHE_SHARE_MAX_ENTRIES` | `10000` | Số token tối đa trong cache |
-| `CACHE_SHARE_TTL` | `30s` | TTL token, luôn bị giới hạn thêm bởi thời gian còn lại của link |
-| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Địa chỉ Redis dùng khi `CACHE_MODE=redis` |
-| `CACHE_REDIS_CHANNEL`, `CACHE_REDIS_KEY_PREFIX` | `diagramio:cache:invalidation:v1`, `diagramio:cache:` | Kênh Pub/Sub invalidation và tiền tố khóa L2 Redis |
+| [**Lê Hồng Quân**](#lê-hồng-quân) | Tối ưu SQL, chỉ mục V6, bảng tra cứu V8, tách đọc và ghi theo CQRS | Trang đầu 20 sơ đồ dùng **4 → 1 câu SQL**. Trung vị JDBC giảm **6,802 → 1,357 ms**. |
+| [**Trần Đức Mạnh**](#trần-đức-mạnh) | Liên kết chia sẻ, cache Caffeine và Redis, dựng tệp và tải từ MinIO | Hai instance đọc 100 lượt xen 3 lần ghi, số câu SQL giảm **143 → 9**. |
+| [**Nguyễn Thùy Trang**](#nguyễn-thùy-trang) | Lịch sử phiên bản, khôi phục, Gzip, Nginx, hàng đợi và worker xuất tệp | Khi trả đủ 500 mục lịch sử cho 100 người dùng, p95 giảm **58.576,76 → 846,06 ms**. |
+| [**Phạm Tuấn Phong**](#phạm-tuấn-phong) | Giới hạn tải, cô lập tài nguyên, xử lý sự cố và giám sát | Khi có 20 luồng đăng nhập liên tục, thông lượng đọc tăng **72,89 → 199,84 RPS**. |
 
-Khóa sơ đồ là UUID; token dùng khóa SHA-256 trong cache riêng. Không đưa danh tính người gọi vào khóa, không ghi token ra log. Giá trị sơ đồ được sao chép khi vào/ra cache để sửa thất bại không thay đổi dữ liệu cache; metadata link là bất biến. Dữ liệu token vẫn được kiểm tra hết hạn bằng đồng hồ UTC trên mọi lần sử dụng, kể cả cache hit.
+## Kết quả kiểm tải
 
-| Thay đổi | Xử lý cache sau commit thành công |
+Nhóm chạy lần lượt bản gốc `35503aa` và bản tích hợp `e0e7dfc` trên cùng máy Kaggle **4 vCPU**, mỗi bản có **50.021 sơ đồ**. Notebook kiểm tải của nhóm dùng Locust để mô phỏng sáu thao tác chung, với trọng số 14 lượt đọc cho mỗi lượt cập nhật.
+
+**RPS** là số yêu cầu xử lý mỗi giây. **p95** là thời gian phản hồi ở phân vị 95. Ví dụ, p95 bằng 1.800 ms nghĩa là khoảng 95% yêu cầu hoàn thành trong 1,8 giây. Một mức tải đạt khi p95 ≤ 2.000 ms và tỷ lệ lỗi Locust ≤ 5%.
+
+| Người dùng đồng thời | RPS trước → sau | Hệ số tăng RPS | p95 trước → sau (ms) | Giảm p95 | Bản đạt tiêu chí |
+|---:|---:|---:|---:|---:|---|
+| 10 | 203,44 → 341,37 | 1,68× | 93 → 60 | 35,5% | Cả hai |
+| 50 | 236,80 → 465,83 | 1,97× | 470 → 230 | 51,1% | Cả hai |
+| 100 | 253,95 → 564,80 | **2,22×** | 940 → 480 | 48,9% | Cả hai |
+| 200 | 266,69 → 562,57 | 2,11× | 1.800 → 1.200 | 33,3% | Cả hai |
+| **400** | **270,54 → 590,82** | **2,18×** | **2.600 → 1.800** | **30,8%** | **Chỉ bản cải tiến** |
+| 600 | 274,14 → 588,82 | 2,15× | 3.200 → 2.100 | 34,4% | Cả hai đều vượt ngưỡng p95 |
+
+**Thao tác nào cải thiện nhiều nhất?** Ở 200 người dùng, p95 khi mở sơ đồ 64 KiB giảm từ **1.100 xuống 96 ms** (91,3%) và p95 của yêu cầu cập nhật giảm từ **1.300 xuống 100 ms** (92,3%). Bốn thao tác danh sách đều có p95 là 1.300 ms, dù đã giảm 31,6–35,0%. Đây là nhóm thao tác cần ưu tiên đo tiếp khi tăng tải.
+
+**Giới hạn quan sát được.** Bản gốc đạt đỉnh 274,14 RPS ở 600 người dùng. Bản cải tiến đạt đỉnh 590,82 RPS ở 400 người dùng. Khi tăng lên 600, thông lượng bản cải tiến gần như đi ngang và p95 vượt ngưỡng 100 ms. Các dịch vụ và bộ phát tải dùng chung một máy. Chưa có số đo giữa 400 và 600 người dùng để xác định chính xác ngưỡng quá tải.
+
+> Locust ghi nhận **0,0% lỗi** ở cả hai bản trên sáu mức tải. Khi `PUT` gặp `409 Conflict`, kịch bản đọc lại phiên bản từ Primary và đánh dấu xung đột là đã xử lý. Vì vậy, số RPS gồm cả lượt đồng bộ lại và tỷ lệ lỗi này không cho biết bao nhiêu lần ghi đã thành công.
+
+<details>
+<summary><strong>Xem cấu hình, trọng số tác vụ và cách đo trên Kaggle</strong></summary>
+
+- **Bản gốc (`35503aa`)** chạy 1 PostgreSQL Primary (`55431`, `shared_buffers=128MB`, `max_connections=80`) + 1 Spring Boot monolith (`8080`, heap `-Xms256m -Xmx512m`, HikariCP `max=10, minIdle=2`).
+- **Bản tích hợp (`e0e7dfc`)** chạy PostgreSQL Primary (`55431`) + Read Replica (`55432`, Streaming Replication `pg_basebackup`, `hot_standby=on`), Redis Cache (`56379`, `256mb`, `allkeys-lru`) + Redis Queue (`56380`, `256mb`, `noeviction`, `appendonly=yes`), `backend-command` (`8081`, `-Xms256m -Xmx512m`), `backend-query` (`8082`, `-Xms256m -Xmx512m`, đọc Replica), `export-worker` (`8083`, `-Xms128m -Xmx256m`) và Nginx Gateway (`8088`, định tuyến `GET/HEAD` → Query, ghi → Command, bật `CACHE_MODE=redis`, `SERVER_COMPRESSION_ENABLED=true`).
+
+| Thông số | Giá trị |
 |---|---|
-| Sửa nội dung/metadata, công khai/riêng tư, restore | Xóa sơ đồ theo UUID |
-| Xóa sơ đồ | Xóa sơ đồ theo UUID và các token thuộc sơ đồ đó; giữ nguyên token của sơ đồ khác |
-| Tạo link | Xóa đúng khóa SHA-256 của token vừa lưu, giữ nguyên các token khác |
-| Đổi quyền, thu hồi | Xóa đúng entry cache của link theo `shareId`, giữ nguyên các token khác |
-| Hết hạn link | Entry tự hết hạn; kiểm tra đồng hồ vẫn chặn quyền nếu entry chưa được dọn |
-| Rollback | Không công bố dữ liệu chưa commit, không xóa cache vì thay đổi thất bại |
+| Phần mềm | `OpenJDK 21.0.13.1`, `PostgreSQL 16.16`, `Redis`, `Nginx`, `Locust 2.48.0` (`FastHttpUser`, `--processes 2`, timeout `10s`) |
+| Dữ liệu mỗi bản | 50.000 sơ đồ tạo bằng SQL, 1 sơ đồ đọc chi tiết 64 KiB và 20 sơ đồ dùng chung cho thao tác ghi. Trong 50.000 sơ đồ có 15.000 thuộc tài khoản đo và 5.000 công khai. Mỗi sơ đồ có khoảng 8 KiB dữ liệu, cứ 97 dòng có một tiêu đề chứa `needle`. |
+| Thời lượng | Làm nóng 15 giây với 10 người dùng. Đo 25 giây ở mỗi mức 10 và 50 người dùng, 30 giây ở mỗi mức còn lại. |
+| Phạm vi | Các tác vụ danh sách dùng `page` và `size`. Notebook nâng hạn mức yêu cầu để đo thông lượng, tắt MinIO và không phát tác vụ xuất tệp. |
 
-Các lần đọc trong transaction luôn bỏ qua cache, đặc biệt sau khóa dòng khi lưu/restore phiên bản. Nhiều request miss đồng thời trên cùng một khóa được gom (singleflight) thành một truy vấn CSDL duy nhất và mỗi caller vẫn nhận bản sao `Diagram` độc lập; tác vụ nạp theo dõi invalidation đúng phạm vi (theo khóa sơ đồ, `shareId` hoặc `diagramId`) và thử lại tối đa 1 lần để không nạp dữ liệu cũ mà không gây livelock dưới tải ghi cao. Việc thu hồi/đổi quyền áp dụng từ request tiếp theo sau khi thao tác hoàn tất, không hủy request đã xác thực đang chạy.
+| Tỷ trọng | Endpoint | Mục tiêu đánh giá |
+|---:|---|---|
+| `3` | `GET /api/v1/diagrams?page=0&size=20` | Danh sách cá nhân trang đầu |
+| `3` | `GET /api/v1/diagrams?diagramType=UML&title=needle&page=0&size=20` | Lọc theo loại kết hợp tìm kiếm chuỗi con không phân biệt hoa thường |
+| `2` | `GET /api/v1/diagrams?page=250&size=20` | Phân trang sâu ở `OFFSET 5.000` |
+| `3` | `GET /api/v1/diagrams/public?page=0&size=20` | Danh sách sơ đồ công khai |
+| `3` | `GET /api/v1/diagrams/{id}` | Đọc lặp sơ đồ 64 KiB, chấp nhận phản hồi nén |
+| `1` | `PUT /api/v1/diagrams/{id}` | Cập nhật có kiểm tra phiên bản, đọc lại khi gặp xung đột |
 
-**Khi không dùng `redis`, nhiều instance bắt buộc để `CACHE_MODE=disabled` trên tất cả instance** (không dùng `local` cho nhiều instance). Khi bật `CACHE_MODE=redis`, `RedisCacheBackplane` chia sẻ bản chụp qua Redis L2 (không bao giờ lưu `shareToken` thô vào Redis, chỉ lưu khóa SHA-256 + metadata) và đồng bộ xóa L1 liên instance theo phạm vi qua Redis Pub/Sub, đồng thời fail-open về PostgreSQL nếu Redis tạm gián đoạn. Cơ chế bypass transaction, xóa sau commit, xóa cache sau restore trên một instance và hành vi nhiều instance đã được kiểm thử tự động (`MultiInstanceCacheAndSharingE2eTest`, `MultiInstanceRedisCacheE2eTest`) và thực nghiệm qua Nginx.
+</details>
 
-### Đo đọc lặp với và không có cache
+<details>
+<summary><strong>Xem RPS, p50 và p95 từng API ở 100 và 200 người dùng</strong></summary>
 
-Test `ReadCacheBenchmarkTest` chạy HTTP thật với PostgreSQL Testcontainers, cùng một sơ đồ công khai khoảng 64 KiB JSON, 40 lượt warm-up rồi 200 lượt đo tuần tự cho từng vai trò/đường truy cập. TTL riêng của benchmark là 10 phút để không lẫn cache hết hạn vào phép đo hot-read; cơ chế TTL được kiểm tra riêng bằng unit test. Hibernate đếm toàn bộ prepared SQL statements trong khoảng đo; số SQL được assert, độ trễ chỉ báo cáo để tránh test phụ thuộc tốc độ máy. Cache đã nóng nên kỳ vọng 0 SQL cho các lượt đo, không có nghĩa cold start hoặc workload có ghi cũng không truy vấn.
+**100 người dùng** · p50 toàn hệ thống giảm từ 330 xuống 91 ms.
 
-```bash
-./mvnw -q -Dtest=ReadCacheBenchmarkTest -Dcache.mode=disabled test
-./mvnw -q -Dtest=ReadCacheBenchmarkTest -Dcache.mode=local test
-```
+| Thao tác | RPS (trước → sau) | p50 ms (trước → sau) | p95 ms (trước → sau) | Mức giảm p95 | Lỗi Locust |
+|---|---|---|---|---:|---:|
+| `GET /diagrams (page=0)` | 49,44 → 107,62 (2,18×) | 390 → 170 | 1.000 → 550 | 45,0% | 0 / 0 |
+| `GET /diagrams (filter+search)` | 47,36 → 108,58 (2,29×) | 410 → 190 | 1.000 → 560 | 44,0% | 0 / 0 |
+| `GET /diagrams (deep page=250)` | 32,49 → 72,32 (2,23×) | 390 → 190 | 970 → 540 | 44,3% | 0 / 0 |
+| `GET /diagrams/public` | 48,51 → 107,45 (2,21×) | 410 → 160 | 1.000 → 510 | 49,0% | 0 / 0 |
+| `GET /diagrams/{id} (64 KiB)` | 48,97 → 108,67 (2,22×) | 200 → 42 | 580 → 110 | **81,0%** | 0 / 0 |
+| `GET /diagrams/{id} (resync)` | 10,83 → 22,91 (2,12×) | 200 → 44 | 550 → 110 | 80,0% | 0 / 0 |
+| `PUT /diagrams/{id}` | 16,35 → 37,25 (2,28×) | 220 → 61 | 710 → 130 | **81,7%** | 0 / 0 |
 
-Chạy hai lệnh lần lượt khi máy không chạy tải khác; giữ nguyên TTL và dataset. Các dòng `CACHE_BENCH` in mode, số lượt, số SQL, mean/p50/p95 HTTP theo ms; đây là smoke benchmark cục bộ, không thay thế kiểm thử tải đồng thời ở mục 6.
+**200 người dùng** · p50 toàn hệ thống giảm từ 610 xuống 81 ms.
 
-Kết quả ngày 16/11/2026 trên Windows, JDK 21.0.4, PostgreSQL `15-alpine` qua Docker Desktop; hai mode chạy tuần tự, không chạy test khác song song:
+| Thao tác | RPS (trước → sau) | p50 ms (trước → sau) | p95 ms (trước → sau) | Mức giảm p95 | Lỗi Locust |
+|---|---|---|---|---:|---:|
+| `GET /diagrams (page=0)` | 47,94 → 110,65 (2,31×) | 720 → 430 | 1.900 → 1.300 | 31,6% | 0 / 0 |
+| `GET /diagrams (filter+search)` | 49,13 → 107,39 (2,19×) | 770 → 440 | 1.900 → 1.300 | 31,6% | 0 / 0 |
+| `GET /diagrams (deep page=250)` | 34,97 → 70,35 (2,01×) | 750 → 430 | 2.000 → 1.300 | 35,0% | 0 / 0 |
+| `GET /diagrams/public` | 52,27 → 105,78 (2,02×) | 750 → 410 | 1.900 → 1.300 | 31,6% | 0 / 0 |
+| `GET /diagrams/{id} (64 KiB)` | 52,04 → 106,44 (2,05×) | 310 → 35 | 1.100 → 96 | **91,3%** | 0 / 0 |
+| `GET /diagrams/{id} (resync)` | 12,91 → 25,71 (1,99×) | 260 → 37 | 1.100 → 98 | 91,1% | 0 / 0 |
+| `PUT /diagrams/{id}` | 17,43 → 36,25 (2,08×) | 450 → 48 | 1.300 → 100 | **92,3%** | 0 / 0 |
 
-| Kịch bản | SQL/200 lượt, tắt → bật | Mean HTTP ms, tắt → bật | p95 HTTP ms, tắt → bật |
-|---|---|---|---|
-| Owner qua JWT | 200 → 0 | 13.933 → 6.230 | 16.770 → 8.014 |
-| Editor qua header token | 400 → 0 | 15.774 → 4.048 | 19.875 → 5.777 |
-| Viewer qua header token | 400 → 0 | 14.446 → 3.152 | 19.027 → 4.218 |
-| Anonymous xem công khai | 200 → 0 | 9.141 → 2.873 | 12.732 → 4.062 |
-| URL chia sẻ | 400 → 0 | 12.384 → 3.213 | 15.140 → 4.359 |
+`resync` là lượt đọc phát sinh sau xung đột. Mọi đường dẫn trong hai bảng đều có tiền tố `/api/v1`.
 
-Trong 1.000 lượt hot-read, SQL giảm từ 1.600 xuống 0 (100%); mean giảm khoảng 55–78%, p95 giảm khoảng 52–78%. Đây là số đo quan sát của một lượt so sánh, gồm chi phí HTTP/serialize và mạng Docker cục bộ, không phải cam kết độ trễ production.
+</details>
 
-Kiểm tra một instance: `ReadCacheTest`, `ReadCacheAdaptersTest`, `ReadCacheE2eTest` (với `-Dcache.mode=local`), `RestoreAtomicityIntegrationTest` và `ShareExpiryMigrationTest` xác nhận owner/editor/viewer/anonymous, hết hạn đúng ranh giới thời gian, giữ link cũ `expires_at = NULL` khi nâng V3 → V4, đổi quyền/thu hồi, chuyển riêng tư, restore, xóa cascade, rollback và race khi nạp lại cache.
+## Các cải tiến và kết quả đo riêng
 
-### Kiểm chứng cache và chia sẻ trên nhiều instance
+Kết quả kiểm tải ở trên phản ánh công sức chung của cả nhóm. Các mục dưới đây trình bày phần triển khai của từng thành viên và phép đo dùng để đánh giá phần việc đó.
 
-- **Test tự động hai instance (`MultiInstanceCacheAndSharingE2eTest`):** khởi chạy hai instance Spring Boot độc lập nối chung một PostgreSQL Testcontainer:
-  - Khi `CACHE_MODE=disabled` trên cả hai instance: thao tác sửa nội dung, restore qua `X-Share-Token`, chuyển công khai/riêng tư, đổi quyền link (`edit` ↔ `view`), thu hồi link, hết hạn link, link cũ không thời hạn (`expires_at = NULL`) và xóa sơ đồ trên instance A được instance B phản ánh ngay ở request kế tiếp.
-  - Khi bật `CACHE_MODE=local` trên cả hai instance: xác nhận instance B vẫn trả dữ liệu cũ và token đã thu hồi từ cache cục bộ của chính nó cho tới hết TTL, chứng minh bắt buộc phải để `CACHE_MODE=disabled` khi chưa có đồng bộ invalidation liên instance.
-- **Thực nghiệm cụm Compose + Nginx (`deploy/multi-instance/compose.yml`):** ngày 30/11/2026 dựng đầy đủ `postgres`, `backend1`, `backend2` (`CACHE_MODE=disabled`) và `nginx` trên cổng `127.0.0.1:8088`, chạy kiểm thử HTTP qua load balancer. Log Nginx xác nhận request luân phiên qua cả hai upstream (`172.22.0.3:8080` và `172.22.0.4:8080`), `shareUrl` giữ đúng host/port qua `X-Forwarded-*`, `/actuator/prometheus` bị chặn `404` tại Nginx, và toàn bộ luồng restore, đổi quyền, thu hồi, chuyển riêng tư, xóa sơ đồ nhất quán giữa hai backend.
+### Lê Hồng Quân
 
-### Offload lưu trữ qua Valet Key (MinIO), ACL và Cache Redis nhiều instance
+**Truy vấn danh sách và kiến trúc dữ liệu.** Quân tối ưu cách lấy danh sách sơ đồ, tách các dịch vụ đọc và ghi cho sơ đồ và phiên bản, đồng thời cấu hình PostgreSQL Primary/Replica.
 
-- **Anti-Corruption Layer (ACL):** Tầng `domain` giữ thuần Java qua các port `ExportRenderer`, `ExportStorage`, `DiagramObjectStorage`, `ExportJobRepository`; tầng `infrastructure` bọc render `JSON`/`SVG`/`PNG` (thuần Java, không phụ thuộc native `java.awt`/X11) và MinIO SDK (`MinioExportStorageAdapter` với client nội bộ + client ký URL công khai).
-- **Valet Key (Pre-signed URL GET):**
-  - `GET /api/v1/diagrams/{id}/download-url?format=json|svg|png`: kiểm tra quyền qua `DiagramAccess` rồi cấp Pre-signed URL ngắn hạn (mặc định `60s`, tối đa `300s`, chỉ cho phép `GET`) để client tải trực tiếp từ MinIO.
-  - `GET /api/v1/exports/{jobId}`: tra trạng thái job và cấp Pre-signed URL khi job `COMPLETED` (không lộ `objectKey`), tái kiểm tra quyền xem sơ đồ hiện tại trên mọi lượt gọi.
-  - Bật bằng `STORAGE_MINIO_ENABLED=true`, `STORAGE_MINIO_ENDPOINT`, `STORAGE_MINIO_PUBLIC_ENDPOINT`, `STORAGE_MINIO_ACCESS_KEY`, `STORAGE_MINIO_SECRET_KEY`, `STORAGE_MINIO_BUCKET`, `STORAGE_MINIO_PRESIGN_TTL`. Đã cấu hình sẵn dịch vụ `minio` và `redis`/`redis-cache` trong `docker-compose.yml` và `deploy/multi-instance/compose.yml`.
-- **Thực nghiệm 3 (`Experiment3ValetKeyAndRedisBenchmarkTest`):** đo trực tiếp trên `postgres:15-alpine`, `redis:7.4-alpine`, `cgr.dev/chainguard/minio:latest` (chi tiết tại [docs/bao-cao-thuc-nghiem-3-valet-key-cache.md](docs/bao-cao-thuc-nghiem-3-valet-key-cache.md)):
-  - Tải sơ đồ ~1,9 MB (40 mẫu tuần tự & 10 luồng đồng thời): băng thông qua Spring Boot giảm từ `75.997.080 B` xuống `28.234 B` (**offload 99,963%** sang MinIO).
-  - Cache nhiều instance (`disabled` → `redis`, 100 lượt đọc luân phiên + 3 lượt ghi): SQL giảm từ `143` xuống `9` (**-93,71%**), hit-rate tổng L1+L2 đạt **97,81%**, thông lượng tăng từ `132,67` lên `256,96 req/s` (**+93,68%**), độ trễ mean giảm từ `7,086 ms` xuống `3,317 ms`.
+#### Giảm số câu SQL và lượng dữ liệu đọc
 
-### Truy vấn danh sách và index — phần Quân
+Trước đây, ứng dụng tải cả nội dung JSON để hiển thị danh sách. Quân chỉ lấy các trường cần hiển thị, gộp đếm tổng và lấy trang trong một câu SQL rồi bổ sung chỉ mục V6 theo chủ sở hữu, loại, thứ tự cập nhật, trạng thái công khai và tiêu đề.
 
-Danh sách cá nhân/công khai trả metadata và tổng số bằng **một SQL** dùng CTE `NOT MATERIALIZED`; trang rỗng vẫn trả đúng tổng số. Thứ tự là `updated_at DESC, id DESC`, không tải cột JSON `data`. Tìm kiếm coi `%`, `_` và `!` trong tên là ký tự thông thường.
+| Trang đầu của chủ sở hữu, 20 sơ đồ | Số câu SQL | Byte dữ liệu cột qua JDBC | Trung vị JDBC |
+|---|---:|---:|---:|
+| Truy vấn cũ dựng lại, cùng thứ tự sắp xếp | 4 | 175.898 | 6,802 ms |
+| Chỉ lấy metadata, gộp truy vấn | 1 | 2.700 | 3,345 ms |
+| Giữ nguyên truy vấn, thêm chỉ mục V6 | 1 | 2.700 | **1,357 ms** |
 
-Migration `V6__optimize_diagram_listing.sql` bổ sung index `(owner_id, updated_at DESC, id DESC)`, `(owner_id, diagram_type, updated_at DESC, id DESC)`, index riêng cho sơ đồ công khai, GIN `pg_trgm` trên `UPPER(title)` và index `diagram_shares.diagram_id`. Index owner đơn cũ được thay bằng index có cùng tiền tố. V4 thời hạn chia sẻ và V5 token family giữ nguyên; V6 không đổi dữ liệu hoặc hợp đồng API.
+Trên 15.000 sơ đồ, sau 10 lượt làm nóng và 5 lượt đo, trung vị giảm **80,05%**. Khi chỉ thay V6 trong phép đo HTTP với 10 người dùng, thông lượng trang đầu tăng từ 274,72 lên 346,53 RPS (**26,1%**).
 
-Chạy lại phép đo bằng JDK 21 từ thư mục repository:
+- **Cuộn tuần tự.** Phong triển khai phân trang cursor ban đầu (`efb70d3`, `543e3be`). Quân tích hợp cơ chế này vào nhánh đọc CQRS (`857d378`). Khi đã có mốc `(updated_at, id)` của dòng thứ 2.000, cursor lấy tối đa 21 dòng, trả 20 dòng và dùng dòng dư để xác định `hasNext`. So với `OFFSET` kèm đếm tổng, trung vị JDBC giảm **2,640 → 0,757 ms** (nhanh gấp **3,49 lần**), số lượt truy cập khối trong bộ đệm giảm **130 → 3**. Nhóm giữ `OFFSET` cho trường hợp cần nhảy trang hoặc biết tổng số trang.
+- **Duyệt danh sách công khai.** Quân tạo bảng `diagram_index` ở V8 để lưu metadata và dùng trigger đồng bộ trong cùng giao dịch ghi. Trên 5.000 sơ đồ, thời gian PostgreSQL ở trang công khai sâu dùng `OFFSET` giảm **0,339 → 0,236 ms**. V8 nhanh hơn ở 4/8 tình huống, ngang ở 1 và chậm hơn ở 3. Tìm tên bằng cursor tăng từ 0,121 lên 0,314 ms, còn bảng mới và chỉ mục tốn thêm 2,148 MiB.
 
-```powershell
-./scripts/performance/Run-DiagramListingBenchmark.ps1 -Java 'C:/Program Files/Java/jdk-21/bin/java.exe'
-```
+#### Định tuyến đọc và ghi
 
-Mặc định script tạo PostgreSQL 16.4 cục bộ trên `127.0.0.1:55433`, dùng database tạm có tên ngẫu nhiên rồi xóa database đó và dừng server sau khi chạy. Có thể cung cấp `-JdbcUrl`, `-DbUser`, `-DbPassword`, `-PostgresJdbcJar` để dùng một server khác; tài khoản cần quyền tạo database. Script không ghi dữ liệu vào database được chỉ định trong URL.
+Quân tách nhánh Query và Command trong ứng dụng. Trang cấu hình Nginx để chuyển yêu cầu tới đúng nhánh. Query có thể đọc từ Replica, còn Command ghi vào Primary. Khi cần xem ngay dữ liệu vừa sửa, client gửi `X-Read-Preference: primary`. Kiểm tra định tuyến cho thấy cả 20 lượt đọc thông thường đi tới Replica và cả 20 lượt có chỉ định Primary đi tới Primary.
 
-Kết quả và phương pháp đo nằm trong [docs/performance](docs/performance): CSV tổng hợp, mẫu đo từng lượt, môi trường và `EXPLAIN (ANALYZE, BUFFERS, SETTINGS)`. Benchmark đọc trực tiếp mẫu SQL hiện tại trong `DiagramRepositoryAdapter`, kiểm tra ID/tổng số trả về, so sánh baseline cũ, truy vấn hiện tại trước index và sau V6. Đây là phép đo JDBC tuần tự với cache đã nóng, không bao gồm HTTP hoặc thời gian lấy connection; không dùng số này thay cho thông lượng tải đồng thời của hệ thống.
+Trong phép đo riêng kéo dài 5 giây với 10 người dùng và 5.000 sơ đồ, mỗi chu kỳ gồm 9 lần đọc và 1 lần ghi. Khi giữ hai tiến trình và chuyển đọc sang Replica, tổng thông lượng tăng **273,08 → 318,04 RPS** và p95 ghi giảm **97,39 → 85,98 ms**. Cấu hình một tiến trình vẫn đạt 332,57 RPS.
 
-Số đo ngày 30/11/2026 trên PostgreSQL 16.4, JDK 21.0.8, 100.000 sơ đồ và 100.000 link, 10 lượt warm-up rồi 30 mẫu mỗi kịch bản. Bảng dưới so sánh **cùng truy vấn production 1 SQL**, trước V6 → sau V6:
+Trong lần kiểm tải chung, HikariCP ghi nhận **66.236 lượt dùng kết nối Replica và 384 lượt dùng Primary** trên riêng `backend-query`. Replica chiếm **99,42%** số lượt dùng kết nối ở nhánh này.
 
-| Kịch bản | Median ms, trước → sau | p95 ms, trước → sau |
+Báo cáo Quân, tr. 2 · SQL và cursor · Tr. 3–5 · V8 và CQRS · [Mã truy vấn](src/main/java/com/diagramio/infrastructure/diagram/DiagramQueryRepositoryAdapter.java) · [Định tuyến đọc](src/main/java/com/diagramio/infrastructure/datasource/ReadConsistencyFilter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+
+### Trần Đức Mạnh
+
+**Chia sẻ, cache và tải tệp.** Mạnh bổ sung thời hạn và bộ lọc cho liên kết, triển khai cache trên một hoặc nhiều instance và xây dựng bộ dựng tệp cùng dịch vụ cấp URL tải từ MinIO.
+
+#### Kiểm soát quyền chia sẻ và giảm truy vấn lặp
+
+Liên kết mới mặc định hết hạn sau 7 ngày. Chủ sở hữu có thể lọc theo trạng thái, đổi quyền và thu hồi. Liên kết cũ chưa đặt hạn vẫn dùng được đến khi bị thu hồi. Trong kiểm thử, người dùng liên kết `view` nhận `403` khi sửa. Sau khi chủ sở hữu đổi quyền sang `edit`, cùng liên kết đó sửa được sơ đồ mà vẫn giữ hạn ban đầu.
+
+| Cải tiến | Cách kiểm chứng | Kết quả |
 |---|---|---|
-| Danh sách cá nhân | 7.084 → 1.456 | 8.110 → 1.573 |
-| Cá nhân, lọc loại | 6.523 → 1.220 | 7.216 → 1.353 |
-| Cá nhân, tìm tên | 5.796 → 1.396 | 6.201 → 1.587 |
-| Danh sách công khai | 13.201 → 0.789 | 14.206 → 1.021 |
-| Cá nhân, offset 10.000 | 8.598 → 2.617 | 9.932 → 2.892 |
-| Cá nhân, offset vượt dữ liệu | 8.173 → 8.411 | 9.450 → 9.447 |
-| Link theo diagram_id | 3.906 → 0.250 | 4.359 → 0.450 |
+| Caffeine lưu sơ đồ và thông tin liên kết trong từng tiến trình | 1.000 lượt đọc sau khi làm nóng, 5 cách truy cập cùng sơ đồ 64 KiB | Hibernate ghi nhận **1.600 → 0 câu SQL**. p95 giảm 21,0–58,9% tùy cách truy cập. |
+| Redis chia sẻ cache giữa hai instance, Pub/Sub báo xóa dữ liệu cũ sau khi ghi thành công | 100 lượt đọc xen kẽ 3 lần ghi, so với tắt cache | **143 → 9 câu SQL** (giảm 93,71%). p95 đọc giảm **14,647 → 6,318 ms**. Thông lượng đọc tăng **93,48 → 317,60 lượt/giây**. |
 
-EXPLAIN xác nhận truy vấn tìm tên dùng GIN `idx_diagrams_title_upper_trgm`; tra link chuyển từ sequential scan sang bitmap index scan trên `idx_diagram_shares_diagram_id`. Trang vượt dữ liệu vẫn phải đi qua offset nên không cải thiện median trong lần đo này. CSV lưu đủ các kịch bản, kể cả không có kết quả; baseline cũ được dựng lại riêng và không bảo đảm thứ tự. Đây là kết quả một lần chạy, chưa phải cam kết hiệu năng production.
+Bộ đo ghi nhận đủ **3/3 thông báo** xóa cache giữa hai instance. Mỗi lượt đọc vẫn kiểm tra quyền, nhưng thông báo có thể đến muộn. Trong một lần thử riêng, tiến trình thứ hai đọc bản cũ một lần rồi thấy bản mới sau khoảng 124 ms.
 
-Kiểm tra riêng phần danh sách và nâng schema:
+#### Dựng tệp và cấp quyền tải trực tiếp
 
-```bash
-./mvnw -Dtest=DiagramListingMigrationTest,DiagramPaginationIntegrationTest,DiagramControllerTest,DiagramServiceTest,DiagramE2eTest,ArchitectureTest test
+Mạnh triển khai bộ dựng **JSON, SVG và PNG**, lớp kết nối MinIO và API cấp URL ký sẵn (Valet Key). Worker do Trang triển khai gọi bộ dựng này. Mỗi lần thử ghi vào một đường dẫn riêng để worker cũ không ghi đè kết quả mới.
+
+Trong 40 lượt tải tuần tự, lượng dữ liệu phản hồi qua Spring Boot giảm **99,963%**, từ 75.997.080 xuống 28.237 byte, vì client tải tệp trực tiếp từ MinIO. Client cần thêm một lượt HTTP để xin URL, khiến p95 trên localhost tăng **61,770 → 75,320 ms**. Phép đo so sánh JSON chi tiết qua API với JSON xuất có cấu trúc khác. URL đã cấp còn dùng được đến khi hết hạn, mặc định 60 giây.
+
+Trong kiểm thử tích hợp trên `e0e7dfc`, Mạnh gọi thành công **25/25 thao tác OpenAPI** ít nhất một lần. Cả **81/81 phản hồi** trả đúng mã HTTP dự kiến, bao gồm các trường hợp từ chối truy cập. Mạnh cũng tải và kiểm tra 6 tệp thật từ MinIO qua hai cách cấp URL.
+
+Báo cáo Mạnh, tr. 2–3 · Chia sẻ và cache · Tr. 4–5 · MinIO và kiểm thử · [Đồng bộ Redis](src/main/java/com/diagramio/infrastructure/cache/RedisCacheBackplane.java) · [Bộ dựng tệp](src/main/java/com/diagramio/infrastructure/export/DiagramExportRendererAdapter.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+
+### Nguyễn Thùy Trang
+
+**Lịch sử phiên bản, cổng API và xuất tệp bất đồng bộ.** Trang tối ưu truy vấn lịch sử, bổ sung kiểm tra khi khôi phục, cấu hình Gzip và Nginx, đồng thời triển khai API tiếp nhận yêu cầu xuất, hàng đợi và worker.
+
+#### Xem lịch sử và khôi phục an toàn
+
+Trước đây, hệ thống đọc toàn bộ nội dung từng bản chụp dù danh sách chỉ hiển thị thông tin mô tả. Trang loại bỏ phần dữ liệu thừa ngay tại truy vấn rồi bổ sung phân trang. Thử nghiệm gồm **100 người dùng và 500 phiên bản, mỗi phiên bản 212 KB**.
+
+| Cách lấy lịch sử | Số mục trả về | p95 yêu cầu thành công | Tỷ lệ lỗi |
+|---|---:|---:|---:|
+| Đọc cả nội dung bản chụp từ cơ sở dữ liệu | 500 | 58.576,76 ms | 48,29% |
+| Chỉ đọc thông tin mô tả | 500 | **846,06 ms** | **0%** |
+| Phân trang ngay tại cơ sở dữ liệu | 10 mục đầu | **615,59 ms** | **0%** |
+
+Hai dòng đầu trả cùng số mục. Dòng cuối đo thời gian mở trang đầu. Báo cáo dùng trung vị p95 qua các lượt chạy và chỉ còn số liệu tổng hợp của bản gốc.
+
+**Khôi phục đồng thời.** Trang bổ sung trường bắt buộc `expectedVersion` để client gửi phiên bản sơ đồ đang xem. Máy chủ khóa dòng, kiểm tra phiên bản, sao lưu trạng thái hiện tại và khôi phục trong cùng giao dịch. Khi hai yêu cầu cùng gửi một phiên bản, kiểm thử ghi nhận **một `200`, một `409` và đúng một bản sao lưu**.
+
+#### Giảm dữ liệu truyền và bảo vệ cổng API
+
+- **Gzip** giảm **64–83,52%** dung lượng phản hồi JSON trên ba bộ dữ liệu. Trong phép đo trên cùng mã nguồn với cache tắt, bật nén làm CPU Java tăng và RPS giảm ở cả 9 cấu hình trên localhost.
+- **Nginx** định tuyến yêu cầu đọc và ghi, chặn truy cập công khai vào `/actuator`, che token chia sẻ trong nhật ký truy cập và giới hạn lưu lượng xác thực. Trong bài thử với Nginx thật và backend mô phỏng, **93/96 yêu cầu** bị chặn trước khi tới backend.
+- **Giới hạn đầu vào** áp dụng cho cả yêu cầu gửi theo từng khối. Tổng nội dung HTTP vượt 8 MiB nhận `413`. Riêng dữ liệu sơ đồ vượt 2 MiB vẫn nhận `400`.
+
+#### Xuất tệp qua Redis Streams
+
+Bản gốc chưa hỗ trợ xuất tệp. Trang triển khai cơ chế ghi tác vụ, bản chụp bất biến và bản ghi chờ gửi (outbox) trong một giao dịch PostgreSQL. Phản hồi `202` xác nhận đã lưu yêu cầu. Worker nhận việc qua Redis Streams, gọi bộ dựng tệp của Mạnh và chỉ được cập nhật kết quả khi còn quyền xử lý tác vụ.
+
+Phép đo cục bộ so sánh **hai bản đã có chức năng xuất tệp**, với 100 yêu cầu xuất cùng một phiên bản JSON khoảng 1,9 MB. Trang cho các tác vụ dùng chung một bản chụp, giảm dữ liệu đọc khi kiểm tra quyền và tái sử dụng bộ phân tích JWT.
+
+| Chỉ số | Trước tối ưu | Sau tối ưu |
+|---|---:|---:|
+| p95 tiếp nhận yêu cầu xuất | 10.841,37 ms | **2.071,01 ms** |
+| Thời gian hoàn tất cả 100 tác vụ | 19,33 giây | **8,92 giây** |
+| Dung lượng lưu bản chụp | 188,41 MiB | **1,95 MiB** |
+| Số tác vụ hoàn tất | 100/100 | 100/100 |
+| p95 đọc danh sách trong cùng 20 giây | 99,09 ms | 106,28 ms |
+
+Lợi ích lưu trữ đến từ việc dùng **1 bản chụp thay cho 100** khi các tác vụ cùng phiên bản. Trong thử nghiệm ngắt Redis Queue, API vẫn nhận yêu cầu và worker hoàn tất sau khi hàng đợi hoạt động trở lại.
+
+Báo cáo Trang, tr. 2–4 · Lịch sử và Gzip · Tr. 5–6 · Nginx và hàng đợi · Tr. 7–9 · Xuất tệp · [Cấu hình Nginx](deploy/multi-instance/nginx.conf) · [Worker](src/main/java/com/diagramio/infrastructure/export/AsyncExportRuntime.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+
+### Phạm Tuấn Phong
+
+**Điều tiết tải, chịu lỗi và giám sát.** Phong đặt hạn mức trong ứng dụng, cô lập các tác vụ tốn tài nguyên và cấu hình cách xử lý khi Replica, Redis hoặc MinIO gặp sự cố. Thử nghiệm trên Kaggle so sánh `8f37c9c` với `6bc8bac` trên 2.000 sơ đồ.
+
+#### Giới hạn tải và bảo vệ luồng đọc
+
+Phong đặt hạn mức theo nhóm yêu cầu tại `RateLimitFilter`. Với cấu hình mặc định, ứng dụng trả `429` cho **25/85** lượt đọc ẩn danh, **30/230** lượt đọc đã đăng nhập và **15/45** lượt cập nhật dung lượng lớn. Các kết quả tương ứng với hạn mức 60, 200 và 30 yêu cầu/phút.
+
+Bulkhead giới hạn riêng số tác vụ BCrypt và ghi sơ đồ chạy song song. Circuit Breaker tạm ngừng gọi dịch vụ liên tục gặp lỗi. Phong chỉ cho phép thử lại với các thao tác đọc và thao tác MinIO có thể lặp an toàn. Kiểm thử ghi sai phiên bản trả `409` và ghi nhận **0 lần thử lại**.
+
+| Tình huống | Cách xử lý | Kết quả trước → sau |
+|---|---|---|
+| 20 luồng đăng nhập liên tục cùng 4 luồng đọc | Giới hạn 4 tác vụ BCrypt đồng thời, trả `503` khi hết chỗ | Đọc tăng **72,89 → 199,84 RPS** (2,74×), p95 giảm **78 → 30 ms**. Hệ thống từ chối 2.121 lượt đăng nhập quá tải. |
+| Dừng Read Replica | Chuyển truy vấn về Primary | **2/22 → 499/499** yêu cầu trả `200`. p95 giảm **3.021,19 → 9,62 ms**. |
+| Redis Cache ngừng phản hồi | Bỏ qua cache và đọc PostgreSQL | Cả hai bản đều trả `200` cho 20/20 lượt. Trung vị giảm **2.016,38 → 14,22 ms**. |
+| MinIO ngừng phản hồi | Trả `503` kèm `Retry-After` khi mạch mở | Cả hai bản đều từ chối 10/10 lượt. Trung vị giảm **2.019,16 → 17,79 ms**, nhưng lượt đầu thử lại mất 6,33 giây và p95 tăng lên 3.491,76 ms. |
+
+#### Giám sát và kiểm tra phục hồi
+
+Phong tách kiểm tra tiến trình và trạng thái sẵn sàng, lưu kết quả `/api/v1/health` trong 2 giây và theo dõi các dịch vụ qua Prometheus/Grafana. Với 10 luồng truy vấn trong 5 giây, thông lượng kiểm tra sức khỏe tăng **391,2 → 437,0 RPS**. Khi kiểm tra cụm triển khai, Docker báo **11/11 container** hoạt động bình thường và Prometheus thu thập được số liệu từ **3/3 nguồn**.
+
+Khi Phong thử ngắt MinIO trong cụm tích hợp, hệ thống mở mạch bảo vệ và tác vụ xuất hoàn tất sau khi MinIO hoạt động trở lại. Trong bài thử riêng với 20 tác vụ xuất JSON, cả **20/20** yêu cầu nhận `202` và hoàn tất sau **21,62 giây**. Kịch bản này dùng dữ liệu và cấu hình khác với phép đo 100 tác vụ của Trang.
+
+Báo cáo Phong, tr. 2–3 · Giới hạn tải · Tr. 4–5 · Thử sự cố và giám sát · [Bộ giới hạn](src/main/java/com/diagramio/api/security/RateLimitFilter.java) · [Kiểm thử chịu lỗi](src/test/java/com/diagramio/infrastructure/resilience/ResilienceCircuitBreakerAndRetryTest.java) · [↑ Thành viên](#đóng-góp-của-từng-thành-viên)
+
+## Nguồn đối chiếu
+
+Các số trang dưới đây tương ứng với bốn báo cáo cá nhân trong bộ tài liệu của nhóm. Bản xem thử này chỉ gồm README.
+
+| Thành viên | Nội dung và vị trí trong báo cáo |
+|---|---|
+| Lê Hồng Quân | Tr. 1–2 · Truy vấn danh sách, V6 và cursor. Tr. 3–5 · `diagram_index`, CQRS, Primary/Replica và chi phí lưu trữ. |
+| Trần Đức Mạnh | Tr. 2–3 · Chia sẻ, Caffeine và Redis. Tr. 4–5 · Dựng tệp, MinIO, Valet Key và kiểm thử tích hợp. |
+| Nguyễn Thùy Trang | Tr. 2–4 · Lịch sử, Gzip và khôi phục. Tr. 5–9 · Gateway, Redis Streams, worker và đối chứng 100 tác vụ xuất. |
+| Phạm Tuấn Phong | Tr. 2–4 · Điều tiết tải, cô lập tài nguyên và thử sự cố. Tr. 5 · Kiểm tra cụm triển khai và giám sát. |
+
+**Chạy lại kiểm tải.** Mở `Kiểm tải.ipynb` trên Kaggle, bật Internet và chọn Accelerator **None**. Đặt `BASELINE_REF = "35503aa"` và `CURRENT_REF = "e0e7dfc"` để cố định hai bản đã đo vì notebook mặc định lấy `main`. Chọn **Run All**. Mục 6 hiển thị bảng và biểu đồ, mục 7 đóng gói kết quả để tải về.
+
+## Chạy thử
+
+Dự án dùng Java 21, Spring Boot, PostgreSQL và Flyway. Cấu hình [Docker Compose ở thư mục gốc](docker-compose.yml) chạy một instance. Xem [OpenAPI](docs/openapi.yaml) để tra cứu hợp đồng API.
+
+Để chạy cụm pha 2, tạo `deploy/multi-instance/.env` từ [cấu hình mẫu](deploy/multi-instance/.env.example), thay các giá trị bí mật và đặt `REDIS_QUEUE_PASSWORD_FILE` trỏ tới tệp riêng bên ngoài kho mã chứa đúng 64 ký tự hex ngẫu nhiên. Từ thư mục gốc, chạy các lệnh sau.
+
+```sh
+docker compose --env-file deploy/multi-instance/.env -f deploy/multi-instance/compose.yml build backend-command
+docker compose --env-file deploy/multi-instance/.env -f deploy/multi-instance/compose.yml up -d --wait
+curl http://127.0.0.1:8088/api/v1/health
 ```
 
-Các test database phải thực sự chạy trên PostgreSQL; kiểm tra báo cáo Surefire để tránh coi test bị skip là đạt. `DiagramListingMigrationTest` kiểm tra nâng V5 lên V6 giữ nguyên sơ đồ, link cũ/mới, snapshot, token family, checksum Flyway và xóa cascade.
-
-Kiểm chứng ngày 30/11/2026: các suite ở lệnh trên đều đạt trên JDK 21 và PostgreSQL thật. Toàn bộ `mvn test` chạy 636 test, 633 đạt, 3 thất bại, không có lỗi thực thi hoặc test bị bỏ qua. Ba thất bại auth/cache đã được tái hiện trên main `88fed65` trước thay đổi này; chi tiết trong [validation.txt](docs/performance/validation.txt).
-
-## 6. Kiểm thử tải trên Kaggle
-
-Link notebook: https://www.kaggle.com/code/minhwayne/diagramio
-
-Toàn bộ hệ thống gồm ứng dụng Spring Boot (Java 21), CSDL PostgreSQL 16 và công cụ Locust (headless) được khởi chạy trực tiếp trên cùng một Kaggle Notebook (`localhost:8080`). Việc kiểm thử trên `localhost` giúp loại bỏ hoàn toàn độ trễ đường truyền Internet và đo lường chính xác hiệu năng thực tế của Backend. Kết quả dưới đây là mốc baseline; pha 2 cần chạy lại cùng cấu hình và kịch bản để so sánh.
-
-| Thông số             | Giá trị                                                                                                                                                                                                                                                                    |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Máy                   | Kaggle Notebook CPU: 4 vCPU, 31 GB RAM                                                                                                                                                                                                                                       |
-| Phần mềm             | Java 21, PostgreSQL 16, Locust (Python 3.13)                                                                                                                                                                                                                                 |
-| Mã nguồn được đo | commit `ca41f27` (trước khi merge PR #14)                                                                                                                                                                                                                                |
-| Dữ liệu ban đầu    | Pre-seed sẵn 100 tài khoản cố định vào CSDL trước khi đo                                                                                                                                                                                                           |
-| Kịch bản             | Mỗi Virtual User đăng nhập 1 lần duy nhất lúc khởi tạo (`on_start`), sau đó chạy lặp liên tục chuỗi 5 bước nghiệp vụ (Tạo sơ đồ → Sửa & Snapshot → Khôi phục → Tạo link chia sẻ → Truy cập link chia sẻ) cho đến hết thời gian đo. |
-
-### Cách chạy trên Kaggle Notebook:
-
-1. Cài đặt JDK 21, PostgreSQL 16 và Locust (`pip install locust`).
-2. Chuyển cơ chế xác thực PostgreSQL sang `trust` cho `localhost` và tạo database `diagramio`.
-3. Clone repository, build ứng dụng bằng `./mvnw clean package -DskipTests` và chạy `java -jar target/diagramio-0.0.1-SNAPSHOT.jar &` (Flyway tự động tạo bảng).
-4. Khởi tạo dữ liệu mẫu (Pre-seed 100 users) và thực thi script Locust đo tải ở các mức 10, 50, 100 users.
-
----
-
-### Kết quả kiểm thử chi tiết theo từng mức tải
-
-#### Mức tải 10 Users (Tải nhẹ)
-
-* **Tổng RPS:** 329.78 requests/s | **Tổng Tỉ lệ lỗi:** 0.0% | **p95 Tổng:** 7 ms | **p99 Tổng:** 9 ms
-
-| Phương thức & Endpoint                                | RPS   | p95 (ms) | p99 (ms) | Tỉ lệ lỗi |
-| -------------------------------------------------------- | ----- | -------- | -------- | ------------ |
-| POST /api/v1/auth/login *(on_start)*                   | 0.06  | 320      | 320      | 0.0%         |
-| POST /api/v1/diagrams                                    | 54.98 | 6        | 8        | 0.0%         |
-| PUT /api/v1/diagrams/[id]                                | 54.97 | 7        | 9        | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions                      | 54.97 | 7        | 9        | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions/[version_id]/restore | 54.95 | 8        | 10       | 0.0%         |
-| POST /api/v1/diagrams/[id]/shares                        | 54.93 | 7        | 9        | 0.0%         |
-| GET /api/v1/shares/[token]                               | 54.93 | 5        | 6        | 0.0%         |
-
----
-
-#### Mức tải 50 Users (Tải trung bình)
-
-* **Tổng RPS:** 736.22 requests/s | **Tổng Tỉ lệ lỗi:** 0.0% | **p95 Tổng:** 46 ms | **p99 Tổng:** 56 ms
-
-| Phương thức & Endpoint                                | RPS    | p95 (ms) | p99 (ms) | Tỉ lệ lỗi |
-| -------------------------------------------------------- | ------ | -------- | -------- | ------------ |
-| POST /api/v1/auth/login *(on_start)*                   | 0.28   | 490      | 500      | 0.0%         |
-| POST /api/v1/diagrams                                    | 122.78 | 46       | 56       | 0.0%         |
-| PUT /api/v1/diagrams/[id]                                | 122.72 | 47       | 57       | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions                      | 122.70 | 40       | 50       | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions/[version_id]/restore | 122.64 | 46       | 58       | 0.0%         |
-| POST /api/v1/diagrams/[id]/shares                        | 122.58 | 46       | 58       | 0.0%         |
-| GET /api/v1/shares/[token]                               | 122.53 | 44       | 53       | 0.0%         |
-
----
-
-#### Mức tải 100 Users (Tải cao)
-
-* **Tổng RPS:** 747.49 requests/s | **Tổng Tỉ lệ lỗi:** 0.0% | **p95 Tổng:** 110 ms | **p99 Tổng:** 130 ms
-
-| Phương thức & Endpoint                                | RPS    | p95 (ms) | p99 (ms) | Tỉ lệ lỗi |
-| -------------------------------------------------------- | ------ | -------- | -------- | ------------ |
-| POST /api/v1/auth/login *(on_start)*                   | 0.56   | 590      | 660      | 0.0%         |
-| POST /api/v1/diagrams                                    | 124.68 | 110      | 130      | 0.0%         |
-| PUT /api/v1/diagrams/[id]                                | 124.59 | 110      | 130      | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions                      | 124.54 | 100      | 120      | 0.0%         |
-| POST /api/v1/diagrams/[id]/versions/[version_id]/restore | 124.48 | 110      | 130      | 0.0%         |
-| POST /api/v1/diagrams/[id]/shares                        | 124.38 | 110      | 130      | 0.0%         |
-| GET /api/v1/shares/[token]                               | 124.26 | 110      | 120      | 0.0%         |
-
----
-
-### Nhận xét & Đánh giá hiệu năng Baseline
-
-1. **Thông lượng tối đa (Maximum Throughput):** Sau khi giải phóng được điểm nghẽn BCrypt login lặp lại, thông lượng hệ thống đạt mốc ngưỡng giới hạn ~747 - 750 RPS trên cấu hình 4 vCPU của Kaggle.
-2. **Độ trễ:**
-   * Ở mức 10 users: Độ trễ phản hồi thấp, p95 chỉ từ 5ms – 8ms.
-   * Ở mức 50 users: Độ trễ giữ ổn định ở mốc 40ms – 47ms.
-   * Ở mức 100 users: Tổng RPS bắt đầu chạm trần bão hòa (~747 req/s), độ trễ p95 tăng lên 100ms – 110ms nhưng hệ thống vẫn phản hồi dưới 0.15s.
-3. **Độ tin cậy:** Tỉ lệ lỗi ghi nhận 0.0% trên toàn bộ 3 mức tải, khẳng định tính toàn vẹn dữ liệu và khả năng quản lý connection pool của Spring Boot + PostgreSQL vận hành rất chính xác.
-
-## 7. Hướng cải tiến cho pha 2
-
-Baseline cố ý chưa tối ưu. Các hướng dưới đây đều đo được trước và sau bằng cùng kịch bản ở mục 6.
-
-| Thuộc tính | Hiện trạng | Hướng cải tiến |
-|---|---|---|
-| Hiệu năng truy vấn | V6 đã có index tổng hợp theo owner/loại/thứ tự, index public, GIN `pg_trgm` cho tên và index `diagram_shares.diagram_id`; số đo và EXPLAIN nằm trong `docs/performance` | Theo dõi kế hoạch truy vấn và chi phí ghi khi dữ liệu tăng; chọn thêm index theo số đo |
-| Hiệu năng danh sách | Danh sách cá nhân và công khai chỉ đọc 9 cột metadata, không đọc `data`; một SQL trả cả danh sách và tổng số, kể cả khi trang rỗng. Kết quả được ánh xạ sang `DiagramSummary`, sắp xếp `updated_at DESC, id DESC` | Đo hiệu năng trên dữ liệu thực; cân nhắc phân trang theo con trỏ khi offset lớn |
-| Hiệu năng đọc | Có cache Caffeine opt-in cho sơ đồ và token trên một instance; mặc định tắt | Đo workload thực tế; bổ sung đồng bộ invalidation và kiểm thử khi chạy nhiều instance trước khi bật cache phân tán |
-| Dung lượng dữ liệu | Mỗi lần sửa gửi lại toàn bộ `data`; mỗi phiên bản lưu nguyên một bản sao `data` | Nén response bằng gzip; chỉ gửi phần thay đổi (JSON Patch); lưu phiên bản dạng phần khác biệt hoặc nén |
-| Khả năng mở rộng | Chạy một bản app. App không giữ trạng thái phiên (JWT), khóa và `version` nằm trong CSDL | Chạy nhiều bản app sau load balancer (ví dụ `docker compose up --scale app=3` cùng nginx); khi CSDL thành nút thắt thì thêm bản sao chỉ đọc và chỉnh pool kết nối |
-| Cộng tác thời gian thực | Hai người cùng sửa thì người lưu sau nhận 409 và phải tải lại sơ đồ | Dùng CRDT (ví dụ Yjs hoặc Automerge) qua WebSocket để các thay đổi tự gộp mà không mất dữ liệu; cấp danh tính khách cho từng người mở link để biết ai đang sửa; khi chạy nhiều bản app cần kênh đồng bộ chung giữa các bản (ví dụ Redis pub/sub) |
-| Bảo mật | Link mới có hạn dùng, link cũ không hết hạn; đã có rate limit xác thực (in-memory), phát hiện tái sử dụng refresh token, cấu hình CORS và kiểm tra secret profile `prod` | Cân nhắc thời gian chuyển tiếp cho link cũ; đồng bộ rate limit nhiều instance (ví dụ Redis) |
-| Đo lường | Đã tích hợp Spring Boot Actuator và Prometheus metrics (thời gian phản hồi, tỉ lệ lỗi, HikariCP) | Theo dõi metrics và tối ưu thêm theo kết quả kiểm thử tải |
-
-## 8. Tài liệu liên quan
-
-- [docs/openapi.yaml](docs/openapi.yaml): đặc tả API dạng OpenAPI 3.1. Xem trực quan bằng cách mở file trong [Swagger Editor](https://editor.swagger.io) (File, Import file) hoặc extension OpenAPI của VS Code.
-- [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản và chia sẻ.
-- [docs/huong-dan-giam-sat-metrics.md](docs/huong-dan-giam-sat-metrics.md): hướng dẫn giám sát hệ thống với Prometheus Metrics & Spring Boot Actuator (thời gian phản hồi, tỷ lệ lỗi, connection pool HikariCP).
-- [docs/bao-cao-cursor-pagination.md](docs/bao-cao-cursor-pagination.md): báo cáo đo hiệu năng và `EXPLAIN ANALYZE` so sánh Offset + `count(*)` với Keyset Cursor pagination, dữ liệu đo tại [docs/performance/cursor](docs/performance/cursor).
-- [docs/bao-cao-thuc-nghiem-3-valet-key-cache.md](docs/bao-cao-thuc-nghiem-3-valet-key-cache.md): báo cáo Thực nghiệm 3 về ACL, Valet Key (MinIO) và đồng bộ Redis `ReadCache` nhiều instance, dữ liệu đo tại [docs/performance/experiment3](docs/performance/experiment3).
-
-### Restore với kiểm tra version client
-
-POST `/api/v1/diagrams/{id}/versions/{version_id}/restore` bắt buộc body `{"expectedVersion":5}`. Lấy version từ GET diagram; không dùng số thứ tự snapshot. Body thiếu hoặc version không hợp lệ trả 400. Version lệch trả 409 và không tạo backup hay đổi sơ đồ; tải lại và xác nhận ý định trước khi thử lại.
-
-### Giới hạn body HTTP
-
-Backend giới hạn tổng body mặc định 8 MiB qua `APP_HTTP_MAX_REQUEST_BODY_SIZE=8MB`, vượt trả 413; data sơ đồ vẫn tối đa 2 MiB và quá ngưỡng trả 400. Giới hạn tổng body được kiểm tra trước controller, kể cả request chunked; mặc định tương ứng Nginx `client_max_body_size 8m`.
+[Cấu hình cụm](deploy/multi-instance/compose.yml) · [Luồng nghiệp vụ](docs/luong-nghiep-vu.md) · [Xuất tệp bất đồng bộ](docs/async-export.md) · [Giám sát](docs/huong-dan-giam-sat-metrics.md)
