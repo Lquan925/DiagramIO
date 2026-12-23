@@ -253,7 +253,7 @@ Các instance dùng chung bộ đếm giới hạn yêu cầu xác thực qua [b
 
 #### Giới hạn tải và bảo vệ luồng đọc
 
-Thử nghiệm riêng trên Kaggle so sánh `8f37c9c` với `6bc8bac` trên 2.000 sơ đồ. Báo cáo ghi tên notebook `scripts/performance/resilience/Kaggle-Resilience-BeforeAfter.ipynb`. Kho mã hiện có [kịch bản Locust và thử sự cố](scripts/performance/resilience/README.md), chưa có notebook này.
+Thử nghiệm riêng trên Kaggle so sánh `8f37c9c` với `6bc8bac` trên 2.000 sơ đồ bằng [notebook đã chạy](src/test/kaggle/Kaggle-Resilience-BeforeAfter.ipynb). Kho mã cũng có [kịch bản Locust và thử sự cố](scripts/performance/resilience/README.md).
 
 Phong đặt hạn mức theo nhóm yêu cầu tại `RateLimitFilter`. Với cấu hình mặc định, ứng dụng trả `429` cho **25/85** lượt đọc ẩn danh, **30/230** lượt đọc đã đăng nhập và **15/45** lượt cập nhật dung lượng lớn. Các kết quả tương ứng với hạn mức 60, 200 và 30 yêu cầu/phút.
 
